@@ -1,37 +1,103 @@
 # PlayerClone AI
 
-The first milestone is a small, playable 2D racing environment for collecting
-human driving demonstrations. It includes a polished arcade-style interface,
-a winding, sandy kart circuit and a selectable oval, keyboard controls,
-track-boundary collision, three distance sensors, lap timing, and session-based
-CSV telemetry sampled at 20 Hz. It is one racing game with two selectable tracks.
+A 2D racing game that records how people drive, so that machine-learning models
+can learn each player's style. The game has player profiles, two tracks, lap
+timing, and CSV telemetry at exactly 20 rows per second.
 
 ## Run
+
+Requires Python 3.10 or newer.
 
 ```bash
 python -m pip install -r requirements.txt
 python -m game.main
 ```
 
-Controls:
+Create a player, choose a track, and press Enter. Recording starts with the
+first press of the gas or brake.
 
-- `W` / `Up`: accelerate
-- `S` / `Down`: brake while moving forward; keep holding at a stop to reverse
-- `A` / `Left` and `D` / `Right`: steer
-- `1` / `2`: select a track
-- `R`: reset the car
-- `Esc`: quit
+| Key | Action |
+|---|---|
+| `W` / `Up` | Accelerate |
+| `S` / `Down` | Brake; hold after stopping to reverse |
+| `A` `D` / `Left` `Right` | Steer |
+| `R` | Back to the start line |
+| `Esc` | Pause, continue, or finish and save |
 
-Each run writes a CSV file to `data/sessions/pre_action/` with a unique session
-ID. The telemetry schema is defined in `game/data_logger.py`. New recordings
-use the `pre_action` format: state and the steering/throttle command are
-captured together before the command updates the car physics. The CSV also
-includes an `episode_id`, which changes when the car is reset or the track is
-changed.
+The driving keys work with any keyboard layout. Cars turn tightly at low speed
+and wide at high speed, so corners need braking.
 
-Older 17-column recordings remain in the legacy `post_action` format in
-`data/sessions/`. Keep the formats in separate folders when preprocessing:
-legacy recordings use `--mode post_action`, and new recordings use
-`--mode pre_action`.
-`data/samples/pre_action_example.csv` is a small, generated example of the new
-schema; it is not human-collected training data.
+## Recording data
+
+- One file is one player on one track: `data/sessions/pre_action/<session_id>.csv`.
+- Always choose the same player profile for the same person.
+- Record several separate sessions per player and track. Models should be tested
+  on whole sessions they have not seen, not on random rows.
+- Recording stops while the game is paused, out of focus, or the car is parked.
+
+Check the files before training:
+
+```bash
+python -m tools.check_data
+```
+
+It reports damaged or mixed files, irregular timing, data from a changed track,
+and how many minutes and laps each player has.
+
+Recordings and player names stay on your computer; Git ignores them.
+
+## Telemetry
+
+Each row holds the state of the car and the command chosen in that state. The
+row is written before the command moves the car, so no feature contains the
+result of the action to be predicted. For every signed value, positive means
+right and negative means left. Distances are in pixels, angles in radians, and
+times in seconds.
+
+| Column | Meaning |
+|---|---|
+| `player_id`, `session_id`, `track_id` | Who drove, in which file, on which track |
+| `episode_id` | Changes after each return to the start line |
+| `telemetry_format` | Always `pre_action` |
+| `timestamp` | Driving time since the session began; pauses are not counted |
+| `position_x`, `position_y`, `heading_angle` | Position and direction on the screen |
+| `speed` | px/s; negative in reverse |
+| `acceleration` | Average change of speed since the previous row, px/s² |
+| `sensor_left`, `sensor_front_left`, `sensor_front`, `sensor_front_right`, `sensor_right` | Distance to the edge of the road at -90°, -45°, 0°, 45°, and 90°, up to 300 |
+| `track_curvature` | Bend of the road here, 1/px |
+| `track_progress` | Share of the lap, 0 to 1 |
+| `distance_from_center` | Distance from the middle of the road |
+| `heading_error` | Angle between the car and the road |
+| `previous_action`, `previous_steering`, `previous_throttle` | Command in the previous row |
+| `lap_number`, `lap_time` | Current lap in this episode and its running time |
+| `collision` | 1 if the car touched a wall since the previous row |
+| `collision_event` | 1 only when a new contact begins |
+| `reset_event` | 1 on the first row after a return to the start line |
+| **`steering`** | **Target:** -1 left, 0 straight, 1 right |
+| **`throttle`** | **Target:** -1 brake or reverse, 0 coast, 1 accelerate |
+
+People hold keys for many rows, so the previous command and `acceleration`
+nearly give the answer away. Compare models with and without them: a model that
+only repeats the last command scores well but cannot drive.
+
+`data/samples/pre_action_example.csv` is a short example made by a scripted
+driver. It is not human data.
+
+Recordings made before this version have 17 columns and are in `data/sessions/`.
+They were written after the action, on different car physics. Do not train on
+them together with new recordings.
+
+## Code
+
+| File | Purpose |
+|---|---|
+| `game/session.py` | Simulation steps, laps, and recording; runs without a screen |
+| `game/sensors.py` | Features of the current state, shared by the recorder and future AI drivers |
+| `game/track.py`, `game/physics.py` | Road geometry and car movement |
+| `game/app.py`, `game/ui.py`, `game/render.py` | Screens and drawing |
+| `game/profiles.py`, `game/data_logger.py` | Player profiles and CSV files |
+| `tools/check_data.py` | Data checks |
+
+Run the tests with `python -m unittest discover -s tests`.
+
+The Play font in `game/fonts/` is used under the SIL Open Font License.

@@ -1,9 +1,54 @@
-"""Race-track geometry, drawing, and boundary sensing."""
+"""Race-track geometry: road shape, position along the lap, and distance sensors.
+
+Both tracks run clockwise on screen. Every signed value uses the same
+convention as the steering command: positive means right, negative means left.
+"""
 
 from dataclasses import dataclass
 from functools import cached_property
 import math
-from typing import Any
+
+from game.physics import CAR_LENGTH, CAR_WIDTH, CarState
+
+
+GRID_CELL = 48.0
+OVAL_POINTS = 360
+
+# Wall contact, per physics step at 60 Hz.
+WALL_SPEED_KEPT = 0.96
+WALL_TURN = 0.05  # Radians the nose is turned back along the wall.
+WALL_PUSH = 1.0  # Pixels the car is moved back toward the center line.
+
+# Points around the edge of the car, as (forward, right) offsets from its center.
+CAR_OUTLINE = tuple(
+    (CAR_LENGTH * forward / 6.0, CAR_WIDTH * side / 4.0)
+    for forward in range(-3, 4)
+    for side in range(-2, 3)
+    if abs(forward) == 3 or abs(side) == 2
+)
+
+SENSOR_ANGLES = {
+    "sensor_left": -math.pi / 2.0,
+    "sensor_right": math.pi / 2.0,
+    "sensor_front": 0.0,
+    "sensor_front_left": -math.pi / 4.0,
+    "sensor_front_right": math.pi / 4.0,
+}
+
+
+def wrap_angle(angle: float) -> float:
+    """Return the same angle in the range -pi to pi."""
+    return math.remainder(angle, math.tau)
+
+
+@dataclass(frozen=True)
+class TrackPosition:
+    """A point described relative to the center line of the road."""
+
+    progress: float  # Share of the lap driven, from 0 up to (not including) 1.
+    offset: float  # Pixels from the center line.
+    heading: float  # Direction of travel at this point, in radians.
+    curvature: float  # Bend of the center line in 1/px; 0 is straight.
 
 
 @dataclass(frozen=True)
@@ -21,8 +66,18 @@ class Track:
 
     @cached_property
     def centerline(self) -> tuple[tuple[float, float], ...]:
+        """Closed line along the middle of the road, starting at the finish line."""
         if not self.route:
-            return ()
+            rx = (self.outer_rx + self.inner_rx) / 2.0
+            ry = (self.outer_ry + self.inner_ry) / 2.0
+            ellipse = [
+                (
+                    self.center_x + rx * math.cos(math.tau * index / OVAL_POINTS),
+                    self.center_y + ry * math.sin(math.tau * index / OVAL_POINTS),
+                )
+                for index in range(OVAL_POINTS)
+            ]
+            return (*ellipse, ellipse[0])
 
         points = tuple(
             (x, self.center_y + (y - self.center_y) * 0.82)
@@ -56,162 +111,167 @@ class Track:
         return tuple(samples)
 
     @cached_property
-    def centerline_segment_grid(self) -> dict[tuple[int, int], tuple[int, ...]]:
-        if not self.route:
-            return {}
-        cell_size = 48.0
-        padding = self.road_width / 2.0 + 4.0
+    def half_width(self) -> float:
+        """Largest distance from the center line to the edge of the road."""
+        if self.route:
+            return self.road_width / 2.0
+        return max(self.outer_rx - self.inner_rx, self.outer_ry - self.inner_ry) / 2.0
+
+    @cached_property
+    def _segments(self) -> tuple[tuple[float, float, float, float, float], ...]:
+        """Center-line segments as (x, y, dx, dy, length squared)."""
+        return tuple(
+            (
+                start[0],
+                start[1],
+                end[0] - start[0],
+                end[1] - start[1],
+                (end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2,
+            )
+            for start, end in zip(self.centerline, self.centerline[1:])
+        )
+
+    @cached_property
+    def arc_lengths(self) -> tuple[float, ...]:
+        """Distance along the lap at the start of every segment, then the total."""
+        lengths = [0.0]
+        for *_, length_squared in self._segments:
+            lengths.append(lengths[-1] + math.sqrt(length_squared))
+        return tuple(lengths)
+
+    @property
+    def lap_length(self) -> float:
+        return self.arc_lengths[-1]
+
+    @cached_property
+    def bends(self) -> tuple[tuple[float, float], ...]:
+        """Direction of travel and signed curvature at every center-line point."""
+        points = self.centerline[:-1]
+        count = len(points)
+        bends = []
+        for index, (x, y) in enumerate(points):
+            behind = points[(index - 2) % count]
+            ahead = points[(index + 2) % count]
+            arriving = (x - behind[0], y - behind[1])
+            leaving = (ahead[0] - x, ahead[1] - y)
+            turn = math.atan2(
+                arriving[0] * leaving[1] - arriving[1] * leaving[0],
+                arriving[0] * leaving[0] + arriving[1] * leaving[1],
+            )
+            length = (math.hypot(*arriving) + math.hypot(*leaving)) / 2.0
+            heading = math.atan2(ahead[1] - behind[1], ahead[0] - behind[0])
+            bends.append((heading, turn / length))
+        return tuple(bends)
+
+    @cached_property
+    def _segment_grid(self) -> dict[tuple[int, int], tuple[int, ...]]:
+        """Segments that can be the nearest one for a road point in each grid cell."""
+        padding = self.half_width + 4.0
         grid: dict[tuple[int, int], list[int]] = {}
-        for index, (start, end) in enumerate(zip(self.centerline, self.centerline[1:])):
-            min_x = math.floor((min(start[0], end[0]) - padding) / cell_size)
-            max_x = math.floor((max(start[0], end[0]) + padding) / cell_size)
-            min_y = math.floor((min(start[1], end[1]) - padding) / cell_size)
-            max_y = math.floor((max(start[1], end[1]) + padding) / cell_size)
+        for index, (x, y, dx, dy, _) in enumerate(self._segments):
+            min_x = math.floor((min(x, x + dx) - padding) / GRID_CELL)
+            max_x = math.floor((max(x, x + dx) + padding) / GRID_CELL)
+            min_y = math.floor((min(y, y + dy) - padding) / GRID_CELL)
+            max_y = math.floor((max(y, y + dy) + padding) / GRID_CELL)
             for cell_x in range(min_x, max_x + 1):
                 for cell_y in range(min_y, max_y + 1):
                     grid.setdefault((cell_x, cell_y), []).append(index)
         return {cell: tuple(indices) for cell, indices in grid.items()}
 
-    def _nearest_centerline(
-        self,
-        x: float,
-        y: float,
-        segment_indices: tuple[int, ...] | None = None,
-    ) -> tuple[float, int, float]:
-        points = self.centerline
-        closest_distance_squared = math.inf
-        closest_segment = 0
-        closest_fraction = 0.0
-        indices = (
-            segment_indices
-            if segment_indices is not None
-            else range(len(points) - 1)
+    def locate(self, x: float, y: float) -> TrackPosition:
+        """Project a point onto the center line."""
+        segments = self._segments
+        cell = (math.floor(x / GRID_CELL), math.floor(y / GRID_CELL))
+        nearest_squared = math.inf
+        nearest = 0
+        fraction = 0.0
+        for index in self._segment_grid.get(cell, range(len(segments))):
+            start_x, start_y, dx, dy, length_squared = segments[index]
+            along = ((x - start_x) * dx + (y - start_y) * dy) / length_squared
+            along = 0.0 if along < 0.0 else 1.0 if along > 1.0 else along
+            distance_squared = (x - start_x - along * dx) ** 2 + (
+                y - start_y - along * dy
+            ) ** 2
+            if distance_squared < nearest_squared:
+                nearest_squared = distance_squared
+                nearest = index
+                fraction = along
+
+        start_x, start_y, dx, dy, length_squared = segments[nearest]
+        side = dx * (y - start_y) - dy * (x - start_x)
+        heading, curvature = self.bends[nearest]
+        next_heading, next_curvature = self.bends[(nearest + 1) % len(segments)]
+        distance = self.arc_lengths[nearest] + fraction * math.sqrt(length_squared)
+        return TrackPosition(
+            progress=distance / self.lap_length % 1.0,
+            offset=math.copysign(math.sqrt(nearest_squared), side),
+            heading=wrap_angle(heading + fraction * wrap_angle(next_heading - heading)),
+            curvature=curvature + fraction * (next_curvature - curvature),
         )
-        for index in indices:
-            start, end = points[index], points[index + 1]
-            dx = end[0] - start[0]
-            dy = end[1] - start[1]
-            length_squared = dx * dx + dy * dy
-            if length_squared == 0.0:
-                continue
-            fraction = max(
-                0.0,
-                min(1.0, ((x - start[0]) * dx + (y - start[1]) * dy) / length_squared),
-            )
-            nearest_x = start[0] + fraction * dx
-            nearest_y = start[1] + fraction * dy
-            distance_squared = (x - nearest_x) ** 2 + (y - nearest_y) ** 2
-            if distance_squared < closest_distance_squared:
-                closest_distance_squared = distance_squared
-                closest_segment = index
-                closest_fraction = fraction
-        return math.sqrt(closest_distance_squared), closest_segment, closest_fraction
-
-    @property
-    def centerline_rx(self) -> float:
-        return (self.outer_rx + self.inner_rx) / 2.0
-
-    @property
-    def centerline_ry(self) -> float:
-        return (self.outer_ry + self.inner_ry) / 2.0
 
     def contains(self, x: float, y: float) -> bool:
         if self.route:
-            cell = (math.floor(x / 48.0), math.floor(y / 48.0))
-            segment_indices = self.centerline_segment_grid.get(cell)
-            if segment_indices is None:
-                return False
-            distance, _, _ = self._nearest_centerline(x, y, segment_indices)
-            return distance <= self.road_width / 2.0
+            cell = (math.floor(x / GRID_CELL), math.floor(y / GRID_CELL))
+            limit = self.half_width**2
+            for index in self._segment_grid.get(cell, ()):
+                start_x, start_y, dx, dy, length_squared = self._segments[index]
+                along = ((x - start_x) * dx + (y - start_y) * dy) / length_squared
+                along = 0.0 if along < 0.0 else 1.0 if along > 1.0 else along
+                if (x - start_x - along * dx) ** 2 + (
+                    y - start_y - along * dy
+                ) ** 2 <= limit:
+                    return True
+            return False
         dx = x - self.center_x
         dy = y - self.center_y
         outer = (dx / self.outer_rx) ** 2 + (dy / self.outer_ry) ** 2
         inner = (dx / self.inner_rx) ** 2 + (dy / self.inner_ry) ** 2
         return outer <= 1.0 and inner >= 1.0
 
-    def contains_vehicle(
-        self,
-        x: float,
-        y: float,
-        heading: float,
-        length: float = 46.0,
-        width: float = 26.0,
-    ) -> bool:
+    def contains_vehicle(self, x: float, y: float, heading: float) -> bool:
         """Check the whole car footprint, not only its center point."""
-        if self.route:
-            for longitudinal in range(-3, 4):
-                local_x = longitudinal * length / 6.0
-                for lateral in range(-2, 3):
-                    local_y = lateral * width / 4.0
-                    sample_x = x + local_x * math.cos(heading) - local_y * math.sin(heading)
-                    sample_y = y + local_x * math.sin(heading) + local_y * math.cos(heading)
-                    if not self.contains(sample_x, sample_y):
-                        return False
-            return True
-        for longitudinal in range(-3, 4):
-            local_x = longitudinal * length / 6.0
-            for lateral in range(-2, 3):
-                local_y = lateral * width / 4.0
-                sample_x = x + local_x * math.cos(heading) - local_y * math.sin(heading)
-                sample_y = y + local_x * math.sin(heading) + local_y * math.cos(heading)
-                if not self.contains(sample_x, sample_y):
-                    return False
-        return True
+        cos = math.cos(heading)
+        sin = math.sin(heading)
+        return all(
+            self.contains(
+                x + forward * cos - side * sin,
+                y + forward * sin + side * cos,
+            )
+            for forward, side in CAR_OUTLINE
+        )
 
-    def resolve_vehicle_position(
+    def resolve_wall_contact(
         self,
-        x: float,
-        y: float,
-        heading: float,
-        previous_position: tuple[float, float, float],
-    ) -> tuple[float, float, float, bool]:
-        if self.contains_vehicle(x, y, heading):
-            return x, y, heading, False
-        previous_x, previous_y, previous_heading = previous_position
-        return previous_x, previous_y, previous_heading, True
-
-    def crossed_finish_line(
-        self,
-        previous_position: tuple[float, float],
-        current_position: tuple[float, float],
-        speed: float,
+        car: CarState,
+        previous: tuple[float, float, float],
+        dt: float,
     ) -> bool:
-        """Return whether the car crossed the finish line forward this frame."""
-        previous_x, previous_y = previous_position
-        current_x, current_y = current_position
-        if self.route:
-            start = self.centerline[0]
-            next_point = self.centerline[1]
-            tangent_x = next_point[0] - start[0]
-            tangent_y = next_point[1] - start[1]
-            tangent_length = math.hypot(tangent_x, tangent_y)
-            tangent_x /= tangent_length
-            tangent_y /= tangent_length
-            previous_progress = (previous_x - start[0]) * tangent_x + (
-                previous_y - start[1]
-            ) * tangent_y
-            current_progress = (current_x - start[0]) * tangent_x + (
-                current_y - start[1]
-            ) * tangent_y
-            if speed <= 0.0 or not previous_progress < 0.0 <= current_progress:
-                return False
-            fraction = previous_progress / (previous_progress - current_progress)
-            crossing_x = previous_x + (current_x - previous_x) * fraction
-            crossing_y = previous_y + (current_y - previous_y) * fraction
-            lateral = (crossing_x - start[0]) * -tangent_y + (
-                crossing_y - start[1]
-            ) * tangent_x
-            return abs(lateral) <= self.road_width / 2.0 - 8.0
+        """Keep the car on the road and return whether it touched a wall.
 
-        finish_y = self.center_y
-        if speed <= 0.0 or not previous_y < finish_y <= current_y:
+        A glancing hit slides along the wall and costs some speed. A head-on
+        hit loses nearly all of it. The car never gets stuck facing a wall.
+        """
+        if self.contains_vehicle(car.x, car.y, car.heading):
             return False
 
-        fraction = (finish_y - previous_y) / (current_y - previous_y)
-        crossing_x = previous_x + (current_x - previous_x) * fraction
-        road_inner_x = self.center_x + self.inner_rx + 13.0
-        road_outer_x = self.center_x + self.outer_rx - 13.0
-        return road_inner_x <= crossing_x <= road_outer_x
+        x, y, heading = previous
+        road = self.locate(x, y)
+        along = road.heading
+        if math.cos(car.heading - along) < 0.0:
+            along += math.pi
+        angle = wrap_angle(car.heading - along)
+        speed = car.speed * math.cos(angle) * WALL_SPEED_KEPT
+        turned = car.heading - max(-WALL_TURN, min(WALL_TURN, angle))
+        push = -math.copysign(WALL_PUSH, road.offset)
+        slide_x = x + math.cos(along) * speed * dt - math.sin(road.heading) * push
+        slide_y = y + math.sin(along) * speed * dt + math.cos(road.heading) * push
+        if self.contains_vehicle(slide_x, slide_y, turned):
+            car.x, car.y, car.heading = slide_x, slide_y, turned % math.tau
+            car.speed = speed
+        else:
+            car.x, car.y, car.heading = x, y, heading
+            car.speed = 0.0
+        return True
 
     def sensor_distance(
         self,
@@ -219,199 +279,30 @@ class Track:
         y: float,
         angle: float,
         max_distance: float = 300.0,
-        step: float = 2.0,
+        step: float = 4.0,
     ) -> float:
-        distance = 0.0
-        while distance < max_distance:
-            sample_distance = min(distance + step, max_distance)
-            sample_x = x + math.cos(angle) * sample_distance
-            sample_y = y + math.sin(angle) * sample_distance
-            if not self.contains(sample_x, sample_y):
-                return sample_distance
-            distance = sample_distance
+        """Distance from a point to the edge of the road, to about 0.1 px."""
+        cos = math.cos(angle)
+        sin = math.sin(angle)
+        inside = 0.0
+        while inside < max_distance:
+            outside = min(inside + step, max_distance)
+            if not self.contains(x + cos * outside, y + sin * outside):
+                for _ in range(5):
+                    middle = (inside + outside) / 2.0
+                    if self.contains(x + cos * middle, y + sin * middle):
+                        inside = middle
+                    else:
+                        outside = middle
+                return outside
+            inside = outside
         return max_distance
 
     def sensors(self, x: float, y: float, heading: float) -> dict[str, float]:
         return {
-            "sensor_left": self.sensor_distance(x, y, heading - math.pi / 2.0),
-            "sensor_right": self.sensor_distance(x, y, heading + math.pi / 2.0),
-            "sensor_front": self.sensor_distance(x, y, heading),
+            name: self.sensor_distance(x, y, heading + angle)
+            for name, angle in SENSOR_ANGLES.items()
         }
-
-    def curvature_at(self, x: float, y: float) -> float:
-        if self.route:
-            _, index, _ = self._nearest_centerline(x, y)
-            points = self.centerline
-            before = points[max(0, index - 1)]
-            current = points[index]
-            after = points[min(len(points) - 1, index + 2)]
-            first = (current[0] - before[0], current[1] - before[1])
-            second = (after[0] - current[0], after[1] - current[1])
-            first_length = math.hypot(*first)
-            second_length = math.hypot(*second)
-            if first_length == 0.0 or second_length == 0.0:
-                return 0.0
-            cross = abs(first[0] * second[1] - first[1] * second[0])
-            dot = first[0] * second[0] + first[1] * second[1]
-            angle = abs(math.atan2(cross, dot))
-            return angle / ((first_length + second_length) / 2.0)
-
-        rx = self.centerline_rx
-        ry = self.centerline_ry
-        theta = math.atan2((y - self.center_y) / ry, (x - self.center_x) / rx)
-        denominator = (
-            (rx * rx * math.sin(theta) ** 2 + ry * ry * math.cos(theta) ** 2)
-            ** 1.5
-        )
-        return (rx * ry) / denominator if denominator else 0.0
-
-    def draw(self, surface: Any, pygame: Any) -> None:
-        if self.route:
-            self._draw_route(surface, pygame)
-            return
-
-        outer_rect = (
-            round(self.center_x - self.outer_rx),
-            round(self.center_y - self.outer_ry),
-            round(self.outer_rx * 2),
-            round(self.outer_ry * 2),
-        )
-        inner_rect = (
-            round(self.center_x - self.inner_rx),
-            round(self.center_y - self.inner_ry),
-            round(self.inner_rx * 2),
-            round(self.inner_ry * 2),
-        )
-        pygame.draw.ellipse(surface, (57, 67, 79), outer_rect)
-        pygame.draw.ellipse(surface, (45, 115, 68), inner_rect)
-        pygame.draw.ellipse(surface, (224, 88, 83), outer_rect, 10)
-        pygame.draw.ellipse(surface, (236, 231, 210), outer_rect, 5)
-        pygame.draw.ellipse(surface, (236, 231, 210), inner_rect, 5)
-        pygame.draw.ellipse(surface, (224, 88, 83), inner_rect, 10)
-        pygame.draw.ellipse(
-            surface,
-            (132, 148, 157),
-            (
-                round(self.center_x - self.centerline_rx),
-                round(self.center_y - self.centerline_ry),
-                round(self.centerline_rx * 2),
-                round(self.centerline_ry * 2),
-            ),
-            1,
-        )
-        for index in range(48):
-            angle = math.tau * index / 48
-            x = self.center_x + self.centerline_rx * math.cos(angle)
-            y = self.center_y + self.centerline_ry * math.sin(angle)
-            pygame.draw.circle(surface, (173, 181, 178), (round(x), round(y)), 2)
-
-        # A small checkerboard finish marker at the starting point.
-        square = 9
-        start_x = round(self.center_x + self.inner_rx)
-        for column in range(16):
-            for row in range(2):
-                color = (
-                    (245, 245, 235)
-                    if (column + row) % 2 == 0
-                    else (37, 42, 48)
-                )
-                pygame.draw.rect(
-                    surface,
-                    color,
-                    (
-                        start_x + column * square,
-                        round(self.center_y - square + row * square),
-                        square,
-                        square,
-                    ),
-                )
-
-    def _draw_route(self, surface: Any, pygame: Any) -> None:
-        points = [(round(x), round(y)) for x, y in self.centerline]
-        pygame.draw.lines(surface, (246, 239, 216), False, points, round(self.road_width + 18))
-        pygame.draw.lines(surface, (225, 77, 70), False, points, round(self.road_width + 12))
-        pygame.draw.lines(surface, (247, 242, 222), False, points, round(self.road_width + 5))
-        pygame.draw.lines(surface, (54, 65, 69), False, points, round(self.road_width))
-
-        distance_along = 0.0
-        for start, end in zip(self.centerline, self.centerline[1:]):
-            dx = end[0] - start[0]
-            dy = end[1] - start[1]
-            length = math.hypot(dx, dy)
-            if length == 0.0:
-                continue
-            if int(distance_along / 44.0) % 2 == 0:
-                pygame.draw.line(
-                    surface,
-                    (215, 221, 211),
-                    (round(start[0]), round(start[1])),
-                    (round(end[0]), round(end[1])),
-                    3,
-                )
-            distance_along += length
-
-        curb_offset = self.road_width / 2.0 + 4.0
-        for index in range(0, len(self.centerline) - 1, 3):
-            start = self.centerline[index]
-            end_index = min(index + 3, len(self.centerline) - 1)
-            end = self.centerline[end_index]
-            dx = end[0] - start[0]
-            dy = end[1] - start[1]
-            length = math.hypot(dx, dy)
-            if length == 0.0:
-                continue
-            normal_x = -dy / length
-            normal_y = dx / length
-            stripe = (246, 239, 216) if (index // 3) % 2 == 0 else (225, 77, 70)
-            for side in (-1.0, 1.0):
-                pygame.draw.line(
-                    surface,
-                    stripe,
-                    (
-                        round(start[0] + normal_x * curb_offset * side),
-                        round(start[1] + normal_y * curb_offset * side),
-                    ),
-                    (
-                        round(end[0] + normal_x * curb_offset * side),
-                        round(end[1] + normal_y * curb_offset * side),
-                    ),
-                    9,
-                )
-
-        start = self.centerline[0]
-        next_point = self.centerline[1]
-        tangent_x = next_point[0] - start[0]
-        tangent_y = next_point[1] - start[1]
-        tangent_length = math.hypot(tangent_x, tangent_y)
-        tangent_x /= tangent_length
-        tangent_y /= tangent_length
-        half = self.road_width / 2.0 - 3.0
-        finish_start = (start[0] - tangent_y * half, start[1] + tangent_x * half)
-        finish_end = (start[0] + tangent_y * half, start[1] - tangent_x * half)
-        pygame.draw.line(
-            surface,
-            (247, 242, 222),
-            (round(finish_start[0]), round(finish_start[1])),
-            (round(finish_end[0]), round(finish_end[1])),
-            8,
-        )
-        pygame.draw.line(
-            surface,
-            (54, 65, 69),
-            (round(finish_start[0]), round(finish_start[1])),
-            (round(finish_end[0]), round(finish_end[1])),
-            3,
-        )
-        for offset in range(5):
-            fraction = (offset + 0.5) / 5.0
-            checker_x = finish_start[0] + (finish_end[0] - finish_start[0]) * fraction
-            checker_y = finish_start[1] + (finish_end[1] - finish_start[1]) * fraction
-            pygame.draw.circle(
-                surface,
-                (246, 239, 216) if offset % 2 == 0 else (54, 65, 69),
-                (round(checker_x), round(checker_y)),
-                4,
-            )
 
 
 TRACKS = (
@@ -470,13 +361,5 @@ TRACKS = (
 
 
 def starting_position(track: Track) -> tuple[float, float, float]:
-    if track.route:
-        start = track.centerline[0]
-        next_point = track.centerline[1]
-        heading = math.atan2(next_point[1] - start[1], next_point[0] - start[0])
-        return start[0], start[1], heading
-    return (
-        track.center_x + track.centerline_rx,
-        track.center_y,
-        math.pi / 2.0,
-    )
+    x, y = track.centerline[0]
+    return x, y, track.locate(x, y).heading

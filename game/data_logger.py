@@ -3,6 +3,7 @@
 import csv
 from pathlib import Path
 import time
+from typing import TextIO
 import uuid
 
 
@@ -26,11 +27,24 @@ TELEMETRY_FIELDS = (
     "collision",
     "episode_id",
     "telemetry_format",
+    "sensor_front_left",
+    "sensor_front_right",
+    "track_progress",
+    "distance_from_center",
+    "heading_error",
+    "previous_steering",
+    "previous_throttle",
+    "lap_number",
+    "lap_time",
+    "collision_event",
+    "reset_event",
 )
 TELEMETRY_FORMAT = "pre_action"
 
 
 class DataLogger:
+    """Writes one CSV per session. The file appears with the first sample."""
+
     def __init__(
         self,
         player_id: str = "player_1",
@@ -40,8 +54,12 @@ class DataLogger:
         self.session_id = str(uuid.uuid4())
         self.episode_id = str(uuid.uuid4())
         self.started_at = time.monotonic()
-        output_dir.mkdir(parents=True, exist_ok=True)
         self.path = output_dir / f"{self.session_id}.csv"
+        self._file: TextIO | None = None
+        self._writer: csv.DictWriter | None = None
+
+    def _open(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self._file = self.path.open("w", newline="", encoding="utf-8")
         self._writer = csv.DictWriter(self._file, fieldnames=TELEMETRY_FIELDS)
         self._writer.writeheader()
@@ -62,11 +80,14 @@ class DataLogger:
         if not isinstance(timestamp, (int, float)):
             raise TypeError("Telemetry timestamp must be a number of seconds.")
         row["timestamp"] = f"{timestamp:.6f}"
+        if self._file is None:
+            self._open()
         self._writer.writerow(row)
         self._file.flush()
 
     def close(self) -> None:
-        self._file.close()
+        if self._file is not None:
+            self._file.close()
 
     def __enter__(self) -> "DataLogger":
         return self
