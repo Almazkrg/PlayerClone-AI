@@ -1,0 +1,53 @@
+# PlayerClone AI · ML Foundation
+
+## Воспроизведение
+
+Команды выполняются из корня репозитория в Python 3.12.9.
+
+```bash
+.venv/bin/python -m pip install -r requirements-ml.txt
+.venv/bin/python -m ml.synthetic.generate --seed 42 --output data/synthetic
+.venv/bin/python -m ml.preprocessing --input data/synthetic --output data/processed/synthetic --mode post_action --source synthetic --seed 42
+.venv/bin/python -m unittest discover -s tests/ml -v
+```
+
+Для новой установки создайте virtual environment командой `python3.12 -m venv .venv`. Требуется NumPy для пространственного индекса трассы. Tests используют `unittest`. Повторный запуск с теми же файлами сравнивает результат побайтово. При изменении параметров укажите новый каталог вывода.
+
+## Данные и alignment
+
+Generator создаёт 24 независимые sessions по 600 samples с шагом 0,05 s. В каждой имитируется один заезд с нулевой стартовой скоростью. Команда удерживается три physics frames по 1/60 s. Источник, формат, seed и перечень sessions записаны в `manifest.json`. Идентификаторы игроков начинаются с `synthetic_player_`. Поле `source` сохраняется в обработанной таблице и обоих JSON. Эти данные предназначены для проверки pipeline.
+
+| Режим | Raw CSV | Пара |
+|---|---|---|
+| `post_action` | Текущие 17 полей logger. Допускается добавленный в конце `episode_id` либо `episode_id,telemetry_format`. | Observation строки t, команда следующей валидной смежной строки t+1. |
+| `pre_action` | Предлагаемый контракт для Member 1. После 17 полей обязательны `episode_id,telemetry_format`. В каждой строке ожидается `pre_action`. | Все observation, включая ускорение, измерены до применения записанной команды. Observation и targets взяты из одной строки. |
+
+В обоих режимах `timestamp` — время от начала session. Режим передаётся явно. Loader проверяет header, маркеры формата и имеющийся manifest. Для synthetic dataset manifest обязателен. Для legacy CSV из 17 полей источник и момент измерения декларирует вызывающая сторона.
+
+Для реальных заездов используйте `--input data/sessions --source real --output data/processed/real`. Один CSV соответствует одной session. Идентификаторы и порядок строк сохраняются. Loader исключает повреждённые строки и начинает новый сегмент после них. Повторные timestamps и возврат времени относительно последней принятой строки приводят к исключению строки. Новые сегменты также начинаются при смене episode или трассы, временном разрыве более 0,15 s (параметр `--max-gap`) и физически неправдоподобном скачке позиции. Без явного `episode_id` reset рядом со стартовой позицией иногда неразличим.
+
+## Выход preprocessing
+
+- `aligned.csv` содержит разрешённые observation от `position_x` до `track_curvature`, два targets и столбцы происхождения. `source_file`, `observation_line` и `target_line` указывают исходные строки. Для будущего обучения список входов задаёт `OBSERVATIONS` в `schema.py`.
+- `quality_report.json` содержит число прочитанных и принятых строк, ошибки с именем файла и номером строки, границы сегментов с причинами и число сформированных пар. Конфликт контракта или manifest останавливает всю обработку до публикации результата.
+- `splits.json` фиксирует назначение целых sessions и seed. Внутри игрока применяется группировка по набору трасс, если каждая группа содержит минимум три пригодные sessions. Иначе используются все sessions игрока одной группой. В каждой группе validation и test получают по одной пятой sessions с округлением вниз, минимум по одной. Остальные идут в train. Если у игрока меньше трёх пригодных sessions, его пары помечаются `unassigned`.
+
+## Phase 3 · Exploratory Data Analysis
+
+Для обработанного synthetic dataset из Phase 2 выполните из корня репозитория:
+
+```bash
+.venv/bin/python -m ml.eda --raw data/synthetic --processed data/processed/synthetic --output reports/eda/synthetic --source synthetic --mode post_action
+.venv/bin/python -m unittest discover -s tests/ml -v
+```
+
+Для human telemetry передайте `--raw data/sessions --processed data/processed/real --output reports/eda/real --source real` и фактический `--mode`. Сначала выполните preprocessing с теми же источником и режимом. Mode `pre_action` требует маркеров формата и episode из контракта Phase 2. Префикс `synthetic_player_` используется генератором и зарезервирован для synthetic данных.
+
+EDA читает `quality_report.json`, `splits.json` и `aligned.csv`, проверяет их согласованность с raw CSV и использует существующие назначения sessions. Для поведенческого отчёта нужна хотя бы одна train-пара. Входные файлы остаются доступными только для чтения со стороны pipeline.
+
+- `eda_summary.json` содержит dataset-wide покрытие, частоту записи, причины исключений из Phase 2, descriptive statistics по train, частоты записанных команд и отдельно частоты aligned targets.
+- `player_statistics.csv` и `track_statistics.csv` содержат поведенческие метрики только по train. В `session_statistics.csv` покрытие, длительность и частота есть для всех валидных sessions. Поведенческие колонки заполнены только у train sessions.
+- `eda_report.md` объясняет определения, знаменатели и измеренные различия. Порог для анализа поворотов вычисляется по train. При отсутствии подходящих строк значение средней скорости в поворотах остаётся пустым.
+- PNG с префиксами 01 и 02 показывают покрытие всех splits. Графики 03–13 используют только train. В заголовке и PNG metadata указаны источник и выборка. Единицы скорости — px/s, положение использует экранную ось Y, направленную вниз.
+
+Повторный запуск с теми же входами и параметрами проверяет файлы результата побайтово. Для новой версии данных укажите отдельный `--output`. Для headless-выполнения используется backend Agg. Если системный font cache недоступен для записи, можно указать временный каталог через `MPLCONFIGDIR`.

@@ -7,3 +7,15 @@ __pycache__/
 
 # Local reference image; not used by the game.
 /data/image.png
+
+# Generated ML datasets
+/data/synthetic/
+/data/processed/
+
+# Generated EDA reports
+/reports/eda/
+
+# Local environment and cache
+.env
+.pytest_cache/
+.ipynb_checkpoints/
