@@ -156,7 +156,6 @@ def run(player_id: str, data_dir: Path) -> None:
     car = create_car(track)
     physics = CarPhysics()
     logger = DataLogger(player_id=player_id, output_dir=data_dir)
-    sample_accumulator = 0.0
     lap_start = time.monotonic()
     best_lap: float | None = None
     lap_count = 0
@@ -166,6 +165,7 @@ def run(player_id: str, data_dir: Path) -> None:
     steering = 0.0
     throttle = 0.0
     previous_action = "neutral"
+    next_sample_at = logger.started_at
     running = True
 
     try:
@@ -186,11 +186,15 @@ def run(player_id: str, data_dir: Path) -> None:
                         best_lap = None
                         collision = False
                         collision_since_sample = False
+                        previous_action = "neutral"
+                        logger.start_episode()
                     elif event.key == pygame.K_r:
                         car = create_car(track)
                         lap_start = time.monotonic()
                         collision = False
                         collision_since_sample = False
+                        previous_action = "neutral"
+                        logger.start_episode()
 
             keys = pygame.key.get_pressed()
             steering = float(keys[pygame.K_RIGHT] or keys[pygame.K_d]) - float(
@@ -199,6 +203,42 @@ def run(player_id: str, data_dir: Path) -> None:
             accelerating = keys[pygame.K_UP] or keys[pygame.K_w]
             braking = keys[pygame.K_DOWN] or keys[pygame.K_s]
             throttle = 1.0 if accelerating else (-1.0 if braking else 0.0)
+
+            sample_time = time.monotonic()
+            if sample_time >= next_sample_at:
+                sensors = measure_track_sensors(track, car.x, car.y, car.heading)
+                action = (
+                    "accelerate"
+                    if throttle > 0
+                    else "reverse"
+                    if throttle < 0 and car.speed < 0
+                    else "brake"
+                    if throttle < 0
+                    else "neutral"
+                )
+                logger.log(
+                    {
+                        "track_id": track.track_id,
+                        "timestamp": sample_time - logger.started_at,
+                        "position_x": round(car.x, 3),
+                        "position_y": round(car.y, 3),
+                        "speed": round(car.speed, 3),
+                        "acceleration": round(acceleration, 3),
+                        "heading_angle": round(car.heading, 5),
+                        **sensors,
+                        "track_curvature": round(track.curvature_at(car.x, car.y), 7),
+                        "previous_action": previous_action,
+                        "steering": int(steering),
+                        "throttle": int(throttle),
+                        "collision": int(collision_since_sample),
+                    }
+                )
+                collision_since_sample = False
+                previous_action = action
+                next_sample_at += SAMPLE_INTERVAL
+                if next_sample_at <= sample_time:
+                    next_sample_at = sample_time + SAMPLE_INTERVAL
+
             speed_before_update = car.speed
             previous_position = (car.x, car.y, car.heading)
             acceleration = physics.update(car, steering, throttle, dt)
@@ -226,42 +266,6 @@ def run(player_id: str, data_dir: Path) -> None:
                     best_lap = lap_time if best_lap is None else min(best_lap, lap_time)
                     lap_start = time.monotonic()
 
-            sample_accumulator += dt
-            while sample_accumulator >= SAMPLE_INTERVAL:
-                sample_accumulator -= SAMPLE_INTERVAL
-                sensors = measure_track_sensors(
-                    track, car.x, car.y, car.heading
-                )
-                action = (
-                    "accelerate"
-                    if throttle > 0
-                    else "reverse"
-                    if throttle < 0 and car.speed < 0
-                    else "brake"
-                    if throttle < 0
-                    else "neutral"
-                )
-                logger.log(
-                    {
-                        "track_id": track.track_id,
-                        "position_x": round(car.x, 3),
-                        "position_y": round(car.y, 3),
-                        "speed": round(car.speed, 3),
-                        "acceleration": round(acceleration, 3),
-                        "heading_angle": round(car.heading, 5),
-                        **sensors,
-                        "track_curvature": round(
-                            track.curvature_at(car.x, car.y), 7
-                        ),
-                        "previous_action": previous_action,
-                        "steering": int(steering),
-                        "throttle": int(throttle),
-                        "collision": int(collision_since_sample),
-                    }
-                )
-                collision_since_sample = False
-                previous_action = action
-
             draw_background(screen)
             track.draw(screen, pygame)
             draw_car(screen, car)
@@ -286,7 +290,12 @@ def run(player_id: str, data_dir: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player-id", default="player_1")
-    parser.add_argument("--data-dir", type=Path, default=Path("data/sessions"))
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path("data/sessions/pre_action"),
+        help="Directory for pre_action CSV recordings.",
+    )
     args = parser.parse_args()
     run(args.player_id, args.data_dir)
 

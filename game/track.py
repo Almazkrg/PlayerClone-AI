@@ -55,16 +55,40 @@ class Track:
         samples.append(samples[0])
         return tuple(samples)
 
+    @cached_property
+    def centerline_segment_grid(self) -> dict[tuple[int, int], tuple[int, ...]]:
+        if not self.route:
+            return {}
+        cell_size = 48.0
+        padding = self.road_width / 2.0 + 4.0
+        grid: dict[tuple[int, int], list[int]] = {}
+        for index, (start, end) in enumerate(zip(self.centerline, self.centerline[1:])):
+            min_x = math.floor((min(start[0], end[0]) - padding) / cell_size)
+            max_x = math.floor((max(start[0], end[0]) + padding) / cell_size)
+            min_y = math.floor((min(start[1], end[1]) - padding) / cell_size)
+            max_y = math.floor((max(start[1], end[1]) + padding) / cell_size)
+            for cell_x in range(min_x, max_x + 1):
+                for cell_y in range(min_y, max_y + 1):
+                    grid.setdefault((cell_x, cell_y), []).append(index)
+        return {cell: tuple(indices) for cell, indices in grid.items()}
+
     def _nearest_centerline(
         self,
         x: float,
         y: float,
+        segment_indices: tuple[int, ...] | None = None,
     ) -> tuple[float, int, float]:
         points = self.centerline
         closest_distance_squared = math.inf
         closest_segment = 0
         closest_fraction = 0.0
-        for index, (start, end) in enumerate(zip(points, points[1:])):
+        indices = (
+            segment_indices
+            if segment_indices is not None
+            else range(len(points) - 1)
+        )
+        for index in indices:
+            start, end = points[index], points[index + 1]
             dx = end[0] - start[0]
             dy = end[1] - start[1]
             length_squared = dx * dx + dy * dy
@@ -93,7 +117,11 @@ class Track:
 
     def contains(self, x: float, y: float) -> bool:
         if self.route:
-            distance, _, _ = self._nearest_centerline(x, y)
+            cell = (math.floor(x / 48.0), math.floor(y / 48.0))
+            segment_indices = self.centerline_segment_grid.get(cell)
+            if segment_indices is None:
+                return False
+            distance, _, _ = self._nearest_centerline(x, y, segment_indices)
             return distance <= self.road_width / 2.0
         dx = x - self.center_x
         dy = y - self.center_y

@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from game.data_logger import DataLogger, TELEMETRY_FIELDS
+from game.data_logger import DataLogger, TELEMETRY_FIELDS, TELEMETRY_FORMAT
 from game.physics import CarPhysics, CarState
 from game.track import TRACKS, starting_position
 
@@ -166,13 +166,18 @@ class TrackTests(unittest.TestCase):
 
 
 class DataLoggerTests(unittest.TestCase):
-    def test_logger_writes_schema_and_session_metadata(self) -> None:
+    def test_logger_writes_pre_action_schema_and_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             with DataLogger("test_player", Path(temp_dir)) as logger:
+                episode_id = logger.episode_id
                 logger.log(
                     {
-                        "track_id": "oval_01",
+                        "track_id": "kart_01",
+                        "timestamp": 0.125,
                         "position_x": 12.5,
+                        "speed": 31.0,
+                        "steering": -1,
+                        "throttle": 1,
                         "collision": 0,
                     }
                 )
@@ -186,8 +191,26 @@ class DataLoggerTests(unittest.TestCase):
             self.assertEqual(tuple(rows[0]), TELEMETRY_FIELDS)
             self.assertEqual(rows[0]["player_id"], "test_player")
             self.assertEqual(rows[0]["session_id"], session_id)
-            self.assertEqual(rows[0]["track_id"], "oval_01")
+            self.assertEqual(rows[0]["episode_id"], episode_id)
+            self.assertEqual(rows[0]["telemetry_format"], TELEMETRY_FORMAT)
+            self.assertEqual(rows[0]["timestamp"], "0.125000")
+            self.assertEqual(rows[0]["track_id"], "kart_01")
             self.assertEqual(rows[0]["position_x"], "12.5")
+            self.assertEqual(rows[0]["speed"], "31.0")
+            self.assertEqual(rows[0]["steering"], "-1")
+            self.assertEqual(rows[0]["throttle"], "1")
+
+    def test_logger_starts_new_episode_without_changing_session(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with DataLogger("test_player", Path(temp_dir)) as logger:
+                session_id = logger.session_id
+                old_episode_id = logger.episode_id
+
+                new_episode_id = logger.start_episode()
+
+                self.assertNotEqual(new_episode_id, old_episode_id)
+                self.assertEqual(logger.episode_id, new_episode_id)
+                self.assertEqual(logger.session_id, session_id)
 
 
 if __name__ == "__main__":
