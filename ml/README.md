@@ -51,3 +51,18 @@ EDA читает `quality_report.json`, `splits.json` и `aligned.csv`, пров
 - PNG с префиксами 01 и 02 показывают покрытие всех splits. Графики 03–13 используют только train. В заголовке и PNG metadata указаны источник и выборка. Единицы скорости — px/s, положение использует экранную ось Y, направленную вниз.
 
 Повторный запуск с теми же входами и параметрами проверяет файлы результата побайтово. Для новой версии данных укажите отдельный `--output`. Для headless-выполнения используется backend Agg. Если системный font cache недоступен для записи, можно указать временный каталог через `MPLCONFIGDIR`.
+
+## Phase 4 · Feature Engineering
+
+Из корня репозитория выполните:
+
+```bash
+.venv/bin/python -m ml.features --raw data/synthetic --processed data/processed/synthetic --source synthetic --mode post_action
+.venv/bin/python -m unittest discover -s tests/ml -v
+```
+
+Для real telemetry передайте `--raw data/sessions --processed data/processed/real --source real` и режим logger. CLI проверяет соответствие raw данных, split manifest и aligned pairs. Выходные таблицы и feature dictionary находятся в `data/processed/features/<source>/<mode>/`, диагностический JSON и Markdown — в `reports/features/<source>/<mode>/`.
+
+Behaviour-вектор описывает одну завершённую комбинацию player × session × track. Объединение строк группы использует валидные samples. Все характеристики скорости рассчитаны по модулю, стандартное отклонение использует N−1. Неопределённые значения сохраняются пустыми. Полные формулы, единицы и роли полей приведены в feature_dictionary.json. Screening использует только train sessions. Для кластеризации читать колонки из списка recommended в quality report. Median imputation и scaling на данном этапе не применяются.
+
+Для cloning используйте ключи cloning.inputs из словаря. Targets и metadata имеют отдельные списки. В post_action строка состояния t содержит результат уже применённой команды t и предсказывает t+1; в pre_action для прогноза t доступна команда t−1. На inference вызывайте CausalExtractor.step с observation, ключом (session_id, segment_id) и последней применённой командой. Передавайте None при отсутствии истории. Для нового эпизода нужен новый ключ сегмента. Опция `--rolling-window 5` добавляет средние модуля скорости и front sensor по последним пяти доступным observations в пределах сегмента. Такие артефакты получают суффикс `-rolling-5`.

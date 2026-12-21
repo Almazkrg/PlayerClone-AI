@@ -19,3 +19,6 @@ __pycache__/
 .env
 .pytest_cache/
 .ipynb_checkpoints/
+
+# Generated feature diagnostics
+/reports/features/

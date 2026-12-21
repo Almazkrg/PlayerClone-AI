@@ -43,13 +43,17 @@ def action_counts(data):
 def annotate_training(train):
     if set(train.split) != {"train"}:
         raise ValueError("Behavioural analysis requires training sessions only.")
-    train = train.copy()
-    train["absolute_speed"] = train.speed.abs()
-    last = train.groupby(["session_id", "segment_id"], sort=False).steering.shift()
-    train["steering_changed"] = last.notna() & train.steering.ne(last)
     threshold = float(train.track_curvature.quantile(0.75))
-    train["corner"] = train.track_curvature.gt(0) & train.track_curvature.ge(threshold)
-    return train, threshold
+    return annotate_observations(train, threshold), threshold
+
+
+def annotate_observations(frame, threshold):
+    frame = frame.copy()
+    frame["absolute_speed"] = frame.speed.abs()
+    last = frame.groupby(["session_id", "segment_id"], sort=False).steering.shift()
+    frame["steering_changed"] = last.notna() & frame.steering.ne(last)
+    frame["corner"] = frame.track_curvature.gt(0) & frame.track_curvature.ge(threshold)
+    return frame
 
 
 def behaviour(group):
