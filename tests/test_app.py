@@ -194,33 +194,32 @@ class AppTests(unittest.TestCase):
 class HumanVsAITests(AppTests):
     def setUp(self) -> None:
         try:
-            from sklearn.tree import DecisionTreeClassifier
+            import joblib
+            from sklearn.dummy import DummyClassifier
         except ImportError:
-            self.skipTest("scikit-learn is not installed")
-        import pickle
-
-        from experiments.train_drivers import FEATURES
+            self.skipTest("the ML packages are not installed")
+        import json
 
         super().setUp()
-        models = self.folder / "models"
-        models.mkdir()
-        rows = [[float(i % 7)] * len(FEATURES) for i in range(40)]
-        model = {
-            "player_id": "tester",
-            "features": FEATURES,
-            "steering": DecisionTreeClassifier().fit(rows, [i % 3 - 1 for i in range(40)]),
-            "throttle": DecisionTreeClassifier().fit(rows, [1] * 40),
+        policies = self.folder / "policies"
+        policies.mkdir()
+        # The pipeline's bundle format: label 5 is steering 0, throttle +1.
+        pipeline = DummyClassifier(strategy="constant", constant=5).fit([[0.0, 0.0]] * 2, [5, 4])
+        bundle = {
+            "personalized": True,
+            "state_fields": ["speed"],
+            "profiles": {"fields": ["calm"], "unknown": [0.0], "players": {"tester": [1.0]}},
+            "pipeline": pipeline,
         }
-        (models / "tester.pkl").write_bytes(pickle.dumps(model))
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            self.app = App(self.folder / "csv", ProfileStore(self.folder / "p2.json"), model_dir=models)
+        joblib.dump(bundle, policies / "personalized_rf.joblib")
+        (policies / "metrics.json").write_text(json.dumps({"validation": {"personalized_rf": 1.0}}))
+        self.app = App(self.folder / "csv", ProfileStore(self.folder / "p2.json"), model_dir=policies)
 
     def test_race_against_an_ai_driver(self) -> None:
         self.app.player = self.app.profiles.add("Almaz")
         self.app.show_menu()
         self.press(pygame.KSCAN_O)
-        self.assertEqual(self.app.opponent["player_id"], "tester")
+        self.assertEqual(self.app.opponent.label, "RF tester")
         self.press(pygame.KSCAN_RETURN)
         view = self.app.view
         self.assertIsNotNone(view.rival)

@@ -11,4 +11,20 @@ __pycache__/
 # Local reference image; not used by the game.
 /data/image.png
 /reports/baseline/
-/models/
+
+# Generated ML datasets
+/data/processed/
+
+# Generated EDA reports
+/reports/eda/
+
+# Local environment and cache
+.env
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Generated feature diagnostics
+/reports/features/
+
+.DS_Store
+/data/local/

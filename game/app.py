@@ -7,7 +7,7 @@ import time
 import pygame
 
 from game import ui
-from game.ai import MODEL_DIR, AIDriver, NoRecording, available_models, load_model
+from game.ai import POLICY_DIR, AIDriver, NoRecording, Opponent, load_opponents as read_opponents
 from game.data_logger import DataLogger
 from game.profiles import MAX_NAME_LENGTH, Player, ProfileStore, Recorded, recorded_totals
 from game.render import CAR_COLORS, WORLD_SIZE, build_car, build_world, draw_car
@@ -105,7 +105,7 @@ class MenuView(View):
 
     def _rival_label(self) -> str:
         rival = self.app.opponent
-        return f"Rival:  AI {rival['player_id']}" if rival else "Rival:  none"
+        return f"Rival:  {rival.label}" if rival else "Rival:  none"
 
     def _next_rival(self) -> None:
         count = len(self.app.opponents)
@@ -485,7 +485,7 @@ class RaceView(View):
                 alpha=190,
             )
             ui.draw_text(
-                surface, f"AI {self.rival_model['player_id']}", (rival_x, rival_y - 26), 12, ui.TEXT, True, "center"
+                surface, f"AI {self.rival_model.label}", (rival_x, rival_y - 26), 12, ui.TEXT, True, "center"
             )
         x, y, heading = self._last_pose
         now_x, now_y, now_heading = self._pose()
@@ -549,7 +549,7 @@ class RaceView(View):
     def _draw_rival(self, surface: pygame.Surface) -> None:
         rival = self.rival
         text = (
-            f"VS  AI {self.rival_model['player_id']}     LAPS {len(rival.lap_times)}"
+            f"VS  AI {self.rival_model.label}     LAPS {len(rival.lap_times)}"
             f"     BEST {ui.format_lap(rival.best_lap)}"
         )
         rect = pygame.Rect(12, HUD_HEIGHT + 14, ui.font(14, True).size(text)[0] + 28, 30)
@@ -597,7 +597,7 @@ class ResultView(View):
         super().__init__(app)
         self.session = session
         self.rival = rival
-        self.rival_name = app.opponent["player_id"] if rival and app.opponent else ""
+        self.rival_name = app.opponent.label if rival and app.opponent else ""
         self.buttons = [
             ui.Button(pygame.Rect(230, 520, 260, 58), "Drive again", app.start_race, primary=True),
             ui.Button(pygame.Rect(510, 520, 260, 58), "Menu", app.show_menu),
@@ -651,15 +651,15 @@ class ResultView(View):
         self.draw_buttons(surface)
 
 
-def load_opponents(folder: Path) -> list[dict[str, object]]:
-    """Trained AI drivers. Without scikit-learn or models the game simply has no rivals."""
-    opponents = []
-    for path in available_models(folder):
-        try:
-            opponents.append(load_model(path))
-        except Exception as error:  # A model from another scikit-learn version, or none installed.
-            print(f"Skipped AI driver {path.name}: {error}")
-    return opponents
+def load_opponents(folder: Path) -> list[Opponent]:
+    """The ML pipeline's policies. Without them, or without its packages, there are no rivals."""
+    if not (folder / "metrics.json").exists():
+        return []
+    try:
+        return read_opponents(folder)
+    except Exception as error:  # Missing ML packages, or policies from another version.
+        print(f"No AI rivals: {error}")
+        return []
 
 
 def format_minutes(seconds: float) -> str:
@@ -672,7 +672,7 @@ class App:
         data_dir: Path,
         profiles: ProfileStore,
         player: Player | None = None,
-        model_dir: Path = MODEL_DIR,
+        model_dir: Path = POLICY_DIR,
     ) -> None:
         self.data_dir = data_dir
         self.opponents = load_opponents(model_dir)
@@ -707,7 +707,7 @@ class App:
             self.view = RaceView(self, self.player, TRACKS[self.track_index])
 
     @property
-    def opponent(self) -> dict[str, object] | None:
+    def opponent(self) -> Opponent | None:
         return self.opponents[self.opponent_index] if self.opponent_index >= 0 else None
 
     def show_result(self, session: RaceSession, rival: RaceSession | None = None) -> None:
