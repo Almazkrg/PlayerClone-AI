@@ -201,9 +201,15 @@ python -m ml.tournament --policies data/processed/cloning/real/pre_action --outp
 `--history never` leaves the previous command out of the inputs. People hold
 keys, so "repeat the last command" is right about 90% of the time on human
 recordings, and a policy that leans on it copies its own last command once it
-drives itself: on the first recordings it never steered on the oval. Without
-it, offline accuracy drops (about 80% to 55% joint) but the clone steers like
-the person and its lap times come close to theirs.
+drives itself: on the first 32 minutes it never steered on the oval. Without
+it, offline joint accuracy there dropped from about 80% to 55%, but the clone
+steered like the person.
+
+With 55 minutes from one person (35 sessions, 66,106 rows), the state-only test
+joint accuracy is 71.7% for RF and 67.3% for MLP, against 49.4% for the majority
+action and 91.5% for repeating the previous command. Over a 2-minute drive the
+`RF almaz` clone's median lap is 8.3 s on kart_01 and 4.0 s on oval_02; the
+person's are 9.6 s and 4.2 s.
 
 The game then also offers these policies as rivals, for example `RF almaz` or
 `RF human data`. With one person, clustering and personalisation have nothing to
