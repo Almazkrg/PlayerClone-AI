@@ -64,3 +64,14 @@ From an activated environment, launch the analytics with `python -m streamlit ru
 The audit checked the session manifest, training scaler means, all 28,800 runtime state vectors, persisted profiles, validation selection and frozen metrics including each player's scores. Automated checks exercised game timing, telemetry, leakage isolation, persistence and inference. All six dashboard sections ran; the displayed test joint accuracies matched the metrics file. The user confirmed dashboard display and desktop game launch. A clean source tree and new virtual environment regenerated the artifacts from the verified archive. Clustering metrics, cloning metrics and the tournament leaderboard matched the original files byte-for-byte. The full suite passed 80 tests and 25 subtests. Mermaid 11 parsed the methodology figure.
 
 Two training sessions per driver provide limited evidence for personalization. Track geometry affects clustering, two selected GMM components have one training session each, and the MLP fits reached their iteration cap. Physical keyboard race completion and generalization to human drivers or unseen tracks have not been validated.
+
+
+## React and FastAPI demo
+
+The premium React/TypeScript site is built to `frontend/dist` and served by FastAPI at `http://127.0.0.1:8000`. The API reads existing reports and models. Its race WebSocket passes browser controls into the existing Python `Policy`, `Lane`, and `RaceSession`. Each control is held for three 60 Hz physics updates, giving 20 Hz decisions. The browser does not implement its own model predictions or physics.
+
+macOS launch from the repository root: `.venv/bin/python -m pip install -r requirements-web.txt && npm ci --prefix frontend && npm run build --prefix frontend && .venv/bin/python -m backend`.
+
+Windows PowerShell launch: `py -3.12 -m venv .venv`, then `.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt`, `npm.cmd ci --prefix frontend`, `npm.cmd run build --prefix frontend`, and `.\.venv\Scripts\python.exe -m backend`.
+
+Verified pages include overview, telemetry, driver intelligence, model metrics and confusion matrices, live human vs AI, tournament, and architecture. Tests confirmed independent browser race state, live keyboard input, restart, manual finish, telemetry, and post-race comparison. The site and assets operate from localhost without external runtime requests. The Streamlit dashboard and desktop game remain available.
