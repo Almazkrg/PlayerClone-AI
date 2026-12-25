@@ -1,5 +1,40 @@
 # PlayerClone AI
 
+## React race lab
+
+The React/TypeScript website and FastAPI server run alongside the Streamlit dashboard and desktop game. The production demo uses one local server. After setup, it serves all artwork, fonts, charts, analytics and live racing offline. Data and learned behaviour come from synthetic drivers. Real human imitation has not been validated.
+
+**Prerequisites.** Use Python 3.12 and Node.js 22.12+ with npm. Run the following from the repository root. If using the existing project environment, skip virtual environment creation. Keep the original local artifacts in place. For a fresh checkout, follow [Reproduce the synthetic cloning experiment](#reproduce-the-synthetic-cloning-experiment) first. Its shell commands can also run in Git Bash on Windows with the Windows environment activated.
+
+**macOS**
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements-web.txt
+npm ci --prefix frontend
+npm run build --prefix frontend
+.venv/bin/python -m backend
+```
+
+**Windows PowerShell**
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-web.txt
+npm.cmd ci --prefix frontend
+npm.cmd run build --prefix frontend
+.\.venv\Scripts\python.exe -m backend
+```
+
+Open **http://127.0.0.1:8000**. On later launches, run just the last command. Restart the server after the first build if it was already running. Press Ctrl+C to stop it.
+
+In **Human vs AI**, choose a circuit, an opponent and, for a personalized opponent, a training profile. Start the race and steer with **← / →**, accelerate with **↑** and brake or reverse with **↓**. Touch controls are also available. The Python server advances independent ghost lanes in three fixed 60 Hz steps per 20 Hz decision. Cars do not collide with each other. Each lane ends on its first lap or at the shared 30-second deadline. **Restart** creates a fresh race and **Finish** displays the current comparison. Browser results last for the current race view. The desktop duel continues to support saving results.
+
+Read-only analytics are under `/api/{dataset,drivers,models,tournament,circuits}`, with a bounded training trace at `/api/trace/{session_id}`. Local WebSocket `/ws/race` accepts track, policy and optional profile selection, followed by bounded integer controls. The server uses trusted local model artifacts. It defaults to loopback.
+
+**Verification.** `npm run check --prefix frontend` runs the TypeScript check. The production build also runs this check. Install `pytest httpx` in the project environment for API integration tests, then run `python -m pytest -q`. Tests using trained policies need the local artifacts. For the complete suite install the original game and ML dependencies too. The other launch commands remain `python -m streamlit run dashboard.py` and `python -m game.duel`.
+
+
 A 2D racing game that records how people drive, so that machine-learning models
 can learn each player's style. The game has player profiles, two tracks, lap
 timing, and CSV telemetry at exactly 20 rows per second.
