@@ -5,10 +5,11 @@ import random
 import tempfile
 import unittest
 
-from game.data_logger import TELEMETRY_FIELDS
+from game.data_logger import TELEMETRY_FIELDS as CURRENT_FIELDS
+from ml.preprocessing.schema import TELEMETRY_FIELDS
 from dataclasses import fields
 
-from game.track import TRACKS
+from ml.synthetic.legacy_track import TRACKS
 from ml.preprocessing.__main__ import prepare
 from ml.preprocessing.align import align
 from ml.preprocessing.load import load_sessions, read_session
@@ -50,6 +51,15 @@ class SessionTests(unittest.TestCase):
                 validate_header(header, POST)
         with self.assertRaises(ValueError):
             validate_header(TELEMETRY_FIELDS, PRE)
+
+    def test_current_schema_signed_curvature_and_sensor_limit(self):
+        row = dict.fromkeys(CURRENT_FIELDS, 0)
+        row.update(sample(0), telemetry_format=PRE, episode_id="a", lap_number=1,
+                   track_curvature=-.015, sensor_front_left=300)
+        self.write([row, dict(row, timestamp=.05, sensor_front_left=301)], CURRENT_FIELDS)
+        rows, report = self.read(PRE)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(report["rejected"][0]["reasons"], ["out_of_range:sensor_front_left"])
 
     def test_next_sample_values_and_endpoints(self):
         self.write([sample(1), sample(2, steering=1), sample(3, throttle=-1)])

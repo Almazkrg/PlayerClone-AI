@@ -12,7 +12,7 @@ DEFINITIONS = {
     "steering_left_ratio / steering_neutral_ratio / steering_right_ratio": "Число команд steering = −1, 0, +1 соответственно / samples.",
     "steering_changes_per_s": "Число смен steering между смежными строками сегмента / сумму Δt этих смежных интервалов в секундах. Границы сегментов исключены.",
     "collision_interval_ratio": "Число записей с collision = 1 / samples. Несколько соседних отметок могут относиться к одному контакту.",
-    "mean_corner_abs_speed": "Сумма |speed| / corner_samples среди строк с положительной curvature ≥ общего train P75. Один порог для всех групп.",
+    "mean_corner_abs_speed": "Сумма |speed| / corner_samples среди строк с абсолютной ненулевой curvature ≥ общего train P75. Один порог для всех групп.",
     "observed_span_s / last_timestamp_s": "Разность последнего и первого валидных timestamp и время от запуска до последней валидной записи соответственно.",
     "actual_hz": "Число смежных интервалов внутри сегментов / сумму их длительностей. Для всего dataset суммируются интервалы и секунды всех sessions.",
     "descriptive": "Для каждого поля — число строк, среднее, медиана, sample standard deviation (N−1), минимум, максимум и линейно интерполированные P5/P25/P75/P95.",

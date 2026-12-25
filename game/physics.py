@@ -4,6 +4,10 @@ from dataclasses import dataclass
 import math
 
 
+CAR_LENGTH = 46.0
+CAR_WIDTH = 26.0
+
+
 @dataclass(frozen=True)
 class PhysicsConfig:
     acceleration: float = 230.0
@@ -12,7 +16,8 @@ class PhysicsConfig:
     drag: float = 65.0
     max_speed: float = 420.0
     max_reverse_speed: float = 120.0
-    max_steering_rate: float = 2.8
+    min_turn_radius: float = 55.0
+    lateral_grip: float = 650.0
 
 
 @dataclass
@@ -26,6 +31,20 @@ class CarState:
 class CarPhysics:
     def __init__(self, config: PhysicsConfig | None = None) -> None:
         self.config = config or PhysicsConfig()
+
+    def turn_rate(self, speed: float) -> float:
+        """Return the full-lock turn rate in rad/s; negative in reverse.
+
+        Slow cars turn in a tight circle. Above about 190 px/s the tires run
+        out of grip and the circle widens, so corners reward braking.
+        """
+        if speed == 0.0:
+            return 0.0
+        rate = min(
+            abs(speed) / self.config.min_turn_radius,
+            self.config.lateral_grip / abs(speed),
+        )
+        return math.copysign(rate, speed)
 
     def update(
         self,
@@ -64,11 +83,7 @@ class CarPhysics:
 
         if state.speed != 0.0:
             state.heading = (
-                state.heading
-                + steering
-                * self.config.max_steering_rate
-                * (state.speed / self.config.max_speed)
-                * dt
+                state.heading + steering * self.turn_rate(state.speed) * dt
             ) % math.tau
 
         state.x += math.cos(state.heading) * state.speed * dt

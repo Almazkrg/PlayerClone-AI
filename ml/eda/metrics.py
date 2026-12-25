@@ -25,7 +25,10 @@ def session_coverage(coverage):
 
 def describe(train):
     result = {}
-    for key in STAT_FIELDS:
+    for key in (*STAT_FIELDS, "sensor_front_left", "sensor_front_right", "heading_error",
+                "distance_from_center", "previous_steering", "previous_throttle"):
+        if key not in train:
+            continue
         values = train[key]
         result[key] = dict(count=len(values), mean=float(values.mean()), median=float(values.median()),
                            std=float(values.std()) if len(values) > 1 else None,
@@ -43,7 +46,7 @@ def action_counts(data):
 def annotate_training(train):
     if set(train.split) != {"train"}:
         raise ValueError("Behavioural analysis requires training sessions only.")
-    threshold = float(train.track_curvature.quantile(0.75))
+    threshold = float(train.track_curvature.abs().quantile(0.75))
     return annotate_observations(train, threshold), threshold
 
 
@@ -52,7 +55,7 @@ def annotate_observations(frame, threshold):
     frame["absolute_speed"] = frame.speed.abs()
     last = frame.groupby(["session_id", "segment_id"], sort=False).steering.shift()
     frame["steering_changed"] = last.notna() & frame.steering.ne(last)
-    frame["corner"] = frame.track_curvature.gt(0) & frame.track_curvature.ge(threshold)
+    frame["corner"] = frame.track_curvature.abs().gt(0) & frame.track_curvature.abs().ge(threshold)
     return frame
 
 

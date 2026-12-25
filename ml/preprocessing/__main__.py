@@ -4,6 +4,7 @@ from collections import Counter
 import csv
 from pathlib import Path
 
+from ml.preprocessing.schema import EXTRA_STATE
 from ml.preprocessing.align import PAIR_FIELDS, align
 from ml.preprocessing.load import load_sessions
 from ml.preprocessing.schema import POST, PRE
@@ -22,12 +23,13 @@ def prepare(input_dir, output_dir, mode, source, seed=42, max_gap=0.15):
     report["aligned_pairs"] = len(pairs)
     report["pairs_by_split"] = dict(Counter(assignments.get(p["session_id"], "unassigned")
                                              for p in pairs))
+    extra = [k for k in EXTRA_STATE if rows and k in rows[0]]
     with publish_directory(output_dir) as directory:
         write_json(directory / "quality_report.json", report)
         write_json(directory / "splits.json", dict(seed=seed, source=source, telemetry_format=mode,
                                                     sessions=assignments, insufficient=insufficient))
         with (directory / "aligned.csv").open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=("source", "split", *PAIR_FIELDS))
+            writer = csv.DictWriter(handle, fieldnames=("source", "split", *PAIR_FIELDS, *extra))
             writer.writeheader()
             for row in pairs:
                 writer.writerow(dict(row, source=source,

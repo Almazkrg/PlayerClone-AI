@@ -11,7 +11,7 @@ from ml.storage import publish_directory, write_json
 MISSING = {
     "braking_forward_ratio": "No positive-speed samples",
     "steering_changes_per_s": "No adjacent samples within a segment",
-    "mean_corner_abs_speed": "No positive curvature at or above the train P75",
+    "mean_corner_abs_speed": "No nonzero absolute curvature at or above the train P75",
     "std_abs_speed": "Fewer than two samples",
 }
 
@@ -33,6 +33,7 @@ def run(raw, processed, source, mode, rolling_window=0, data_root=Path("data/pro
     behaviours, threshold = behaviour.vectors(frame, source)
     examples = cloning.vectors(frame, pairs, mode, rolling_window)
     clone_fields = cloning.FORMULAS | (cloning.ROLLING if rolling_window else {})
+    clone_fields.update({k: v for k, v in cloning.ROAD_FIELDS.items() if k in examples})
     diagnostics = behaviour.screen(behaviours)
     train = behaviours.loc[behaviours.split == "train"]
     tracks = train.groupby("track_id")[list(behaviour.FORMULAS)].agg(["mean", "count"])
@@ -41,7 +42,7 @@ def run(raw, processed, source, mode, rolling_window=0, data_root=Path("data/pro
                       behaviour=dict(metadata=behaviour.META, inputs=behaviour.FORMULAS,
                                      sample_unit="One completed player-session-track; N = valid samples",
                                      ratios="Dimensionless unless per second; counts are sample weighted",
-                                     corners="Positive curvature >= train observation P75",
+                                     corners="Nonzero absolute curvature >= train observation P75",
                                      aggregation="All means divide by the number of eligible samples",
                                      undefined=MISSING),
                       cloning=dict(metadata=cloning.META, inputs=clone_fields, targets=list(TARGETS),
@@ -54,6 +55,12 @@ def run(raw, processed, source, mode, rolling_window=0, data_root=Path("data/pro
                    corner_threshold=threshold, behaviour=table_quality(behaviours, behaviour.FORMULAS),
                    cloning=table_quality(examples, clone_fields), missing_reasons=MISSING,
                    clustering=diagnostics, train_track_means_and_counts=json.loads(tracks.to_json(orient="index")))
+    quality["previous_command_baseline"] = {}
+    for split, group in examples.groupby("split"):
+        matches = [group["previous_" + k].eq(group[k]) for k in TARGETS]
+        quality["previous_command_baseline"][split] = dict(
+            rows=len(group), steering_accuracy=float(matches[0].mean()),
+            throttle_accuracy=float(matches[1].mean()), joint_accuracy=float((matches[0] & matches[1]).mean()))
     lines = [f"# Feature Engineering · {source.upper()} · {mode}", "",
              f"Behaviour — {len(behaviours)} строк × {len(behaviours.columns)} колонок. "
              f"Cloning — {len(examples)} × {len(examples.columns)}. Rolling window — {rolling_window}.",

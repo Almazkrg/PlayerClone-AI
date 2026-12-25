@@ -1,5 +1,5 @@
 """Map observations to next-sample or same-frame targets within a segment."""
-from ml.preprocessing.schema import OBSERVATIONS, POST, PRE, TARGETS
+from ml.preprocessing.schema import EXTRA_STATE, OBSERVATIONS, POST, PRE, TARGETS
 
 PAIR_FIELDS = ("player_id", "session_id", "track_id", "episode_id", "segment_id",
                "source_file", "observation_line", "target_line", "observation_timestamp",
@@ -26,4 +26,5 @@ def align(rows, mode):
                     telemetry_format=mode)
         pair.update({k: observation[k] for k in OBSERVATIONS})
         pair.update({k: row[k] for k in TARGETS})
+        pair.update({k: observation[k] for k in EXTRA_STATE if k in observation})
         yield pair

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from ml.preprocessing.schema import EXTRA_STATE
 from ml.preprocessing.align import PAIR_FIELDS, align
 from ml.preprocessing.load import load_sessions
 
@@ -30,9 +31,10 @@ def read_verified(raw, processed, source, mode):
     pairs = []
     # Phase 2 stores pairs in acquisition order. Check provenance and content
     # so stale inputs or an edited split cannot silently change the analysis.
+    extra = [k for k in EXTRA_STATE if rows and k in rows[0]]
     with (processed / "aligned.csv").open(encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
-        if tuple(reader.fieldnames or ()) != ("source", "split", *PAIR_FIELDS):
+        if tuple(reader.fieldnames or ()) != ("source", "split", *PAIR_FIELDS, *extra):
             raise ValueError("Unexpected Phase 2 aligned schema.")
         for pair, stored in zip_longest(align(rows, mode), reader):
             if pair is None or stored is None:

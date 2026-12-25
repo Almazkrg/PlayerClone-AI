@@ -13,14 +13,25 @@
 
 Для новой установки создайте virtual environment командой `python3.12 -m venv .venv`. Требуется NumPy для пространственного индекса трассы. Tests используют `unittest`. Повторный запуск с теми же файлами сравнивает результат побайтово. При изменении параметров укажите новый каталог вывода.
 
+Для синтетического pre_action pilot используйте каталог с manifest.json и sessions/:
+
+```bash
+raw=data/local/dataset/pilot_pre_action
+.venv/bin/python -m ml.preprocessing --input "$raw" --output data/local/phase2 --source synthetic --mode pre_action
+.venv/bin/python -m ml.eda --raw "$raw" --processed data/local/phase2 --output data/local/eda --source synthetic --mode pre_action
+.venv/bin/python -m ml.features --raw "$raw" --processed data/local/phase2 --source synthetic --mode pre_action
+```
+
+В feature_quality_report.json поле previous_command_baseline содержит точность повтора записанных предыдущих команд для каждого split.
+
 ## Данные и alignment
 
 Generator создаёт 24 независимые sessions по 600 samples с шагом 0,05 s. В каждой имитируется один заезд с нулевой стартовой скоростью. Команда удерживается три physics frames по 1/60 s. Источник, формат, seed и перечень sessions записаны в `manifest.json`. Идентификаторы игроков начинаются с `synthetic_player_`. Поле `source` сохраняется в обработанной таблице и обоих JSON. Эти данные предназначены для проверки pipeline.
 
 | Режим | Raw CSV | Пара |
 |---|---|---|
-| `post_action` | Текущие 17 полей logger. Допускается добавленный в конце `episode_id` либо `episode_id,telemetry_format`. | Observation строки t, команда следующей валидной смежной строки t+1. |
-| `pre_action` | Предлагаемый контракт для Member 1. После 17 полей обязательны `episode_id,telemetry_format`. В каждой строке ожидается `pre_action`. | Все observation, включая ускорение, измерены до применения записанной команды. Observation и targets взяты из одной строки. |
+| `post_action` | Исторические 17 полей logger. Допускается добавленный в конце `episode_id` либо `episode_id,telemetry_format`. | Observation строки t, команда следующей валидной смежной строки t+1. |
+| `pre_action` | 30 полей из game.data_logger.TELEMETRY_FIELDS. Также поддерживается ранний формат из 19 полей. В каждой строке ожидается `pre_action`. | Все observation, включая ускорение, измерены до применения записанной команды. Observation и targets взяты из одной строки. |
 
 В обоих режимах `timestamp` — время от начала session. Режим передаётся явно. Loader проверяет header, маркеры формата и имеющийся manifest. Для synthetic dataset manifest обязателен. Для legacy CSV из 17 полей источник и момент измерения декларирует вызывающая сторона.
 

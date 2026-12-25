@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from game.track import Track
+from ml.synthetic.legacy_track import Track
 
 
 class IndexedTrack(Track):

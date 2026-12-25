@@ -124,11 +124,12 @@ class PipelineTests(unittest.TestCase):
             read_dataset(self.raw, processed, "real", PRE)
 
     def test_recognizable_synthetic_ids_cannot_enter_real_eda(self):
-        self.write_fixture(POST, player="synthetic_player_1")
-        processed = self.root / "processed"
-        prepare(self.raw, processed, POST, "real")
-        with self.assertRaisesRegex(ValueError, "declared real"):
-            read_dataset(self.raw, processed, "real", POST)
+        for player in ("synthetic_player_1", "synthetic_driver_01"):
+            self.write_fixture(POST, player=player)
+            processed = self.root / "processed"
+            with self.assertRaisesRegex(ValueError, "declared real"):
+                prepare(self.raw, processed, POST, "real")
+            self.assertFalse(processed.exists())
 
     def test_visualizations_and_output_scope(self):
         raw, processed, output = (self.root / key for key in ("synthetic", "processed", "eda"))

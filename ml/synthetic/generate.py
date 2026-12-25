@@ -7,8 +7,8 @@ from pathlib import Path
 import random
 import uuid
 
-from game.physics import CarPhysics, CarState
-from game.track import TRACKS, starting_position
+from ml.synthetic.legacy_physics import CarPhysics, CarState
+from ml.synthetic.legacy_track import TRACKS, starting_position
 from ml.preprocessing.schema import POST, TELEMETRY_FIELDS
 from ml.storage import publish_directory, write_json
 from ml.synthetic.geometry import IndexedTrack

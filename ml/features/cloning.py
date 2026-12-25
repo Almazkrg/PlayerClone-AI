@@ -20,6 +20,8 @@ FORMULAS = {
     "previous_throttle": "last applied throttle command, {-1,0,1}",
     "has_previous_action": "1 if previous action is available, else 0",
 }
+ROAD_FIELDS = {"sensor_front_left": "px", "sensor_front_right": "px",
+              "heading_error": "radians", "distance_from_center": "signed px"}
 ROLLING = {"rolling_abs_speed": "trailing mean(|speed|), px/s",
            "rolling_sensor_front": "trailing mean(sensor_front), px"}
 
@@ -35,6 +37,8 @@ class CausalExtractor:
         if self.segment != segment:
             self.history.clear()
             self.segment = segment
+        if "previous_steering" in observation:
+            previous_action = observation["previous_steering"], observation["previous_throttle"]
         action = previous_action if previous_action is not None else (0, 0)
         row = {k: observation[k] for k in ("speed", "acceleration", "sensor_front", "sensor_left",
                                            "sensor_right", "track_curvature")}
@@ -42,6 +46,7 @@ class CausalExtractor:
                    heading_sin=math.sin(observation["heading_angle"]), heading_cos=math.cos(observation["heading_angle"]),
                    previous_steering=action[0], previous_throttle=action[1],
                    has_previous_action=int(previous_action is not None))
+        row.update({k: observation[k] for k in ROAD_FIELDS if k in observation})
         if self.history.maxlen:
             self.history.append((row["absolute_speed"], row["sensor_front"]))
             speeds, distances = zip(*self.history)

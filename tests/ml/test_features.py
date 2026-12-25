@@ -93,6 +93,15 @@ class CausalTests(unittest.TestCase):
         self.assertEqual(list(actual.sensor_difference), [2]*4)
         self.assertEqual(list(actual.heading_cos), [1]*4)
 
+    def test_current_contract_uses_recorded_history_and_signed_geometry(self):
+        frame = observations(PRE).assign(previous_steering=0, previous_throttle=1,
+                                         sensor_front_left=33, sensor_front_right=41,
+                                         heading_error=-.25, distance_from_center=-4)
+        actual = examples(frame, PRE)
+        for key in (*cloning.ROAD_FIELDS, "previous_steering", "previous_throttle"):
+            self.assertEqual(actual[key].tolist(), frame[key].tolist())
+        self.assertEqual(actual.target_line.tolist(), actual.observation_line.tolist())
+
     def test_post_action_is_last_applied_command(self):
         actual = examples(observations(), POST)
         self.assertEqual(list(actual.previous_steering), [-1, 1])
