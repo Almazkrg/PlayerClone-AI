@@ -1,5 +1,12 @@
 # PlayerClone AI
 
+## Documents
+
+The final exam documents are in [docs/](docs/). GitHub may not preview them in the browser; these links open or download the PDF:
+
+- [Final report](https://github.com/Almazkrg/PlayerClone-AI/raw/main/docs/PlayerClone_AI_Final_Report.pdf): 10 pages, with methods, results and limitations.
+- [Defence presentation](https://github.com/Almazkrg/PlayerClone-AI/raw/main/docs/PlayerClone_AI_Defence_Presentation.pdf): 13 slides.
+
 ## React race lab
 
 The React/TypeScript website and FastAPI server run alongside the Streamlit dashboard and desktop game. The production demo uses one local server. After setup, it serves all artwork, fonts, charts, analytics and live racing offline. Data and learned behaviour come from synthetic drivers. Real human imitation has not been validated.
