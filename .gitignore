@@ -5,6 +5,7 @@ __pycache__/
 # Keep local gameplay telemetry out of the public repository.
 /data/sessions/
 /data/profiles*
+/data/synthetic/
 
 # Local reference image; not used by the game.
 /data/image.png

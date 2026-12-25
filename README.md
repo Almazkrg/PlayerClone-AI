@@ -46,6 +46,20 @@ and how many minutes and laps each player has.
 
 Recordings and player names stay on your computer; Git ignores them.
 
+## Synthetic data
+
+To test the ML code before people have recorded enough, scripted drivers with
+four styles (careful, aggressive, smooth, erratic) can drive the real game code:
+
+```bash
+python -m tools.make_synthetic
+```
+
+This writes 40 sessions of 3 minutes to `data/synthetic/pre_action/`, with a
+`manifest.json` that names each file's style. The same `--seed` gives the same
+files. Player IDs start with `synthetic_player_`. **These are not people:**
+never mix them with human recordings or report results on them as human driving.
+
 ## Telemetry
 
 Each row holds the state of the car and the command chosen in that state. The

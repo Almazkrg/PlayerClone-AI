@@ -58,5 +58,21 @@ class CheckDataTests(unittest.TestCase):
         self.assertIn("empty or non-numeric values", errors)
 
 
+class SyntheticDataTests(unittest.TestCase):
+    def test_synthetic_sessions_are_valid_labelled_and_repeatable(self) -> None:
+        from tools.make_synthetic import make_session
+
+        files = []
+        for _ in range(2):
+            folder = tempfile.TemporaryDirectory()
+            self.addCleanup(folder.cleanup)
+            record = make_session((7, "synthetic_player_1", "careful", 0, 0, 5.0, Path(folder.name)))
+            files.append((Path(folder.name) / record["file"]).read_bytes())
+            report = check_file(Path(folder.name) / record["file"])
+            self.assertEqual(report.errors, [])
+            self.assertEqual(report.player, "synthetic_player_1")
+        self.assertEqual(files[0], files[1])
+
+
 if __name__ == "__main__":
     unittest.main()
