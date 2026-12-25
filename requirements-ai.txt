@@ -1,0 +1,4 @@
+# Training the AI drivers and racing against them (python -m experiments.train_drivers).
+# Models only load with the scikit-learn version they were trained with; retrain after upgrading.
+scikit-learn>=1.5
+pandas>=2.2

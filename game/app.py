@@ -7,6 +7,7 @@ import time
 import pygame
 
 from game import ui
+from game.ai import MODEL_DIR, AIDriver, NoRecording, available_models, load_model
 from game.data_logger import DataLogger
 from game.profiles import MAX_NAME_LENGTH, Player, ProfileStore, Recorded, recorded_totals
 from game.render import CAR_COLORS, WORLD_SIZE, build_car, build_world, draw_car
@@ -97,6 +98,19 @@ class MenuView(View):
                 app.show_players,
             ),
         ]
+        if app.opponents:
+            self.buttons.append(
+                ui.Button(pygame.Rect(80, 412, 260, 44), self._rival_label(), self._next_rival)
+            )
+
+    def _rival_label(self) -> str:
+        rival = self.app.opponent
+        return f"Rival:  AI {rival['player_id']}" if rival else "Rival:  none"
+
+    def _next_rival(self) -> None:
+        count = len(self.app.opponents)
+        self.app.opponent_index = (self.app.opponent_index + 2) % (count + 1) - 1
+        self.buttons[-1].label = self._rival_label()
 
     def handle(self, event: pygame.event.Event) -> None:
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -113,6 +127,8 @@ class MenuView(View):
             self.app.track_index = scancode - pygame.KSCAN_1
         elif scancode == pygame.KSCAN_P:
             self.app.show_players()
+        elif scancode == pygame.KSCAN_O and self.app.opponents:
+            self._next_rival()
         elif scancode == pygame.KSCAN_ESCAPE:
             self.app.quit()
         else:
@@ -144,7 +160,9 @@ class MenuView(View):
         self.draw_buttons(surface)
         ui.draw_text(
             surface,
-            "LEFT / RIGHT  choose track      ENTER  start      P  players      ESC  quit",
+            "LEFT / RIGHT  track      ENTER  start      P  players"
+            + ("      O  rival" if self.app.opponents else "")
+            + "      ESC  quit",
             (WIDTH / 2, 672),
             15,
             ui.MUTED,
@@ -340,6 +358,8 @@ class RaceView(View):
         self.world = app.worlds[TRACKS.index(track)]
         self.sprite = app.car_sprite(player)
         self.session = RaceSession(track, DataLogger(player.player_id, app.data_dir))
+        self.rival_model = app.opponent
+        self._new_rival()
         self.held: set[int] = set()
         self.paused = False
         self.pause_reason = ""
@@ -354,9 +374,17 @@ class RaceView(View):
             ui.Button(pygame.Rect(center, 442, 320, 48), "Finish and save", self.finish),
         ]
 
-    def _pose(self) -> tuple[float, float, float]:
-        car = self.session.car
+    def _pose(self, session: RaceSession | None = None) -> tuple[float, float, float]:
+        car = (session or self.session).car
         return car.x, car.y, car.heading
+
+    def _new_rival(self) -> None:
+        """An AI car that drives the same track at the same time. It records nothing."""
+        self.rival = None
+        if self.rival_model:
+            self.rival = RaceSession(self.track, NoRecording())
+            self.rival_driver = AIDriver(self.rival_model)
+            self._rival_last = self._pose(self.rival)
 
     def _pause(self, reason: str = "") -> None:
         self.paused = True
@@ -370,6 +398,7 @@ class RaceView(View):
 
     def _restart(self) -> None:
         self.session.reset()
+        self._new_rival()
         self._last_pose = self._pose()
         self.message = ""
         self._resume()
@@ -377,7 +406,7 @@ class RaceView(View):
     def finish(self) -> None:
         self.session.logger.close()
         if self.session.samples:
-            self.app.show_result(self.session)
+            self.app.show_result(self.session, self.rival)
         else:
             self.app.show_menu()
 
@@ -427,6 +456,10 @@ class RaceView(View):
             self._last_pose = self._pose()
             if self.session.advance(self.controls()):
                 self._lap_completed(self.session.lap_times[-1])
+            # The rival starts with the player, so both lap clocks start together.
+            if self.rival and self.session.started:
+                self._rival_last = self._pose(self.rival)
+                self.rival.advance(self.rival_driver.controls(self.rival))
         if self.session.idle_seconds >= IDLE_PAUSE_SECONDS:
             self._pause("Nothing is recorded while the car is parked.")
 
@@ -439,6 +472,21 @@ class RaceView(View):
         surface.blit(self.world, (0, 0))
         # Blend the last two physics steps, so motion is smooth at any frame rate.
         blend = self._behind / STEP
+        if self.rival:
+            x, y, heading = self._rival_last
+            now_x, now_y, now_heading = self._pose(self.rival)
+            rival_x, rival_y = x + (now_x - x) * blend, y + (now_y - y) * blend
+            draw_car(
+                surface,
+                self.app.rival_sprite,
+                rival_x,
+                rival_y,
+                heading + wrap_angle(now_heading - heading) * blend,
+                alpha=190,
+            )
+            ui.draw_text(
+                surface, f"AI {self.rival_model['player_id']}", (rival_x, rival_y - 26), 12, ui.TEXT, True, "center"
+            )
         x, y, heading = self._last_pose
         now_x, now_y, now_heading = self._pose()
         draw_car(
@@ -451,6 +499,8 @@ class RaceView(View):
         if self.session.in_contact:
             pygame.draw.rect(surface, ui.DANGER, surface.get_rect(), 6)
         self._draw_hud(surface)
+        if self.rival:
+            self._draw_rival(surface)
         self._draw_banner(surface)
         if self.paused:
             self._draw_pause(surface)
@@ -496,6 +546,16 @@ class RaceView(View):
                 surface, color, (round(index * (width + gap)), HUD_HEIGHT, round(width), 5)
             )
 
+    def _draw_rival(self, surface: pygame.Surface) -> None:
+        rival = self.rival
+        text = (
+            f"VS  AI {self.rival_model['player_id']}     LAPS {len(rival.lap_times)}"
+            f"     BEST {ui.format_lap(rival.best_lap)}"
+        )
+        rect = pygame.Rect(12, HUD_HEIGHT + 14, ui.font(14, True).size(text)[0] + 28, 30)
+        ui.draw_panel(surface, rect, ui.BACKGROUND, ui.WARNING, 225)
+        ui.draw_text(surface, text, rect.center, 14, ui.WARNING, True, "center")
+
     def _draw_banner(self, surface: pygame.Surface) -> None:
         """Key help or a message, below the road so that it never hides the car."""
         session = self.session
@@ -533,9 +593,11 @@ class RaceView(View):
 
 
 class ResultView(View):
-    def __init__(self, app: "App", session: RaceSession) -> None:
+    def __init__(self, app: "App", session: RaceSession, rival: RaceSession | None = None) -> None:
         super().__init__(app)
         self.session = session
+        self.rival = rival
+        self.rival_name = app.opponent["player_id"] if rival and app.opponent else ""
         self.buttons = [
             ui.Button(pygame.Rect(230, 520, 260, 58), "Drive again", app.start_race, primary=True),
             ui.Button(pygame.Rect(510, 520, 260, 58), "Menu", app.show_menu),
@@ -558,6 +620,19 @@ class ResultView(View):
         ui.draw_text(
             surface, f"{name}  ·  {session.track.name}", (WIDTH / 2, 166), 18, ui.MUTED, anchor="midtop"
         )
+        if self.rival:
+            yours, theirs = len(session.lap_times), len(self.rival.lap_times)
+            verdict = "YOU WIN" if yours > theirs else "AI WINS" if theirs > yours else "DRAW"
+            ui.draw_text(
+                surface,
+                f"{verdict}   ·   you {yours} laps, best {ui.format_lap(session.best_lap)}"
+                f"   ·   AI {self.rival_name} {theirs} laps, best {ui.format_lap(self.rival.best_lap)}",
+                (WIDTH / 2, 202),
+                17,
+                ui.WARNING,
+                True,
+                "midtop",
+            )
         values = (
             ("RECORDED", ui.format_clock(session.recorded_seconds)),
             ("LAPS", str(len(session.lap_times))),
@@ -576,13 +651,32 @@ class ResultView(View):
         self.draw_buttons(surface)
 
 
+def load_opponents(folder: Path) -> list[dict[str, object]]:
+    """Trained AI drivers. Without scikit-learn or models the game simply has no rivals."""
+    opponents = []
+    for path in available_models(folder):
+        try:
+            opponents.append(load_model(path))
+        except Exception as error:  # A model from another scikit-learn version, or none installed.
+            print(f"Skipped AI driver {path.name}: {error}")
+    return opponents
+
+
 def format_minutes(seconds: float) -> str:
     return f"{seconds / 60.0:.1f} min"
 
 
 class App:
-    def __init__(self, data_dir: Path, profiles: ProfileStore, player: Player | None = None) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        profiles: ProfileStore,
+        player: Player | None = None,
+        model_dir: Path = MODEL_DIR,
+    ) -> None:
         self.data_dir = data_dir
+        self.opponents = load_opponents(model_dir)
+        self.opponent_index = -1
         self.profiles = profiles
         self.player = player
         self.track_index = 0
@@ -593,6 +687,7 @@ class App:
         self.worlds = [build_world(track) for track in TRACKS]
         self.previews = [pygame.transform.smoothscale(world, (236, 170)) for world in self.worlds]
         self._sprites: dict[int, pygame.Surface] = {}
+        self.rival_sprite = build_car((236, 236, 236))
         self.view: View = MenuView(self)
 
     def car_sprite(self, player: Player) -> pygame.Surface:
@@ -611,8 +706,12 @@ class App:
         if self.player:
             self.view = RaceView(self, self.player, TRACKS[self.track_index])
 
-    def show_result(self, session: RaceSession) -> None:
-        self.view = ResultView(self, session)
+    @property
+    def opponent(self) -> dict[str, object] | None:
+        return self.opponents[self.opponent_index] if self.opponent_index >= 0 else None
+
+    def show_result(self, session: RaceSession, rival: RaceSession | None = None) -> None:
+        self.view = ResultView(self, session, rival)
 
     def quit(self) -> None:
         self.running = False

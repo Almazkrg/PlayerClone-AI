@@ -191,5 +191,55 @@ class AppTests(unittest.TestCase):
         self.assertLess(view.buttons[12].rect.bottom, 660)
 
 
+class HumanVsAITests(AppTests):
+    def setUp(self) -> None:
+        try:
+            from sklearn.tree import DecisionTreeClassifier
+        except ImportError:
+            self.skipTest("scikit-learn is not installed")
+        import pickle
+
+        from experiments.train_drivers import FEATURES
+
+        super().setUp()
+        models = self.folder / "models"
+        models.mkdir()
+        rows = [[float(i % 7)] * len(FEATURES) for i in range(40)]
+        model = {
+            "player_id": "tester",
+            "features": FEATURES,
+            "steering": DecisionTreeClassifier().fit(rows, [i % 3 - 1 for i in range(40)]),
+            "throttle": DecisionTreeClassifier().fit(rows, [1] * 40),
+        }
+        (models / "tester.pkl").write_bytes(pickle.dumps(model))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self.app = App(self.folder / "csv", ProfileStore(self.folder / "p2.json"), model_dir=models)
+
+    def test_race_against_an_ai_driver(self) -> None:
+        self.app.player = self.app.profiles.add("Almaz")
+        self.app.show_menu()
+        self.press(pygame.KSCAN_O)
+        self.assertEqual(self.app.opponent["player_id"], "tester")
+        self.press(pygame.KSCAN_RETURN)
+        view = self.app.view
+        self.assertIsNotNone(view.rival)
+        self.app.frame(1 / 60)
+        self.assertFalse(view.rival.started)  # The rival waits for the player.
+        self.press(pygame.KSCAN_W, hold=True)
+        for _ in range(120):
+            self.app.frame(1 / 60)
+        self.assertTrue(view.rival.started)
+        self.assertGreater(view.rival.car.speed, 0.0)
+        view.finish()
+        self.assertIsInstance(self.app.view, ResultView)
+        self.assertEqual(len(self.csv_files()), 1)  # Only the person is recorded.
+
+    def test_no_rival_by_default(self) -> None:
+        self.app.player = self.app.profiles.add("Almaz")
+        self.app.start_race()
+        self.assertIsNone(self.app.view.rival)
+
+
 if __name__ == "__main__":
     unittest.main()

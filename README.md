@@ -97,33 +97,22 @@ only repeats the last command scores well but cannot drive.
 `data/samples/pre_action_example.csv` is a short example made by a scripted
 driver. It is not human data.
 
-## Older recordings
-
-Recordings made before this version have 17 columns and are in `data/sessions/`.
-They were written after the action, on different car physics. To use them:
+## AI drivers and Human vs AI
 
 ```bash
-python -m tools.convert_legacy
+python -m pip install -r requirements-ai.txt
+python -m experiments.train_drivers
 ```
 
-This writes `data/legacy_converted/`: each row pairs the car's state with the
-action chosen in it (the next old row), the new columns are recomputed from the
-car's position, and each track gets its own file. The removed `oval_01` track is
-reconstructed from the recordings. Early prototype files, where the car could
-drive off the road, are skipped. The files are labelled `post_action_converted`:
-analyse them on their own and never mix them with `pre_action` recordings.
+This trains one AI driver per player on every `pre_action` recording
+(`data/sessions/pre_action/` and the synthetic folders), reports its accuracy on
+sessions it never saw, lets it drive both tracks by itself, and saves it to
+`models/<player_id>.pkl`. Run it again whenever new sessions are recorded.
 
-## First models
-
-```bash
-python -m pip install scikit-learn pandas
-python -m experiments.baseline
-```
-
-Trains Random Forest and MLP models on the converted human recordings, compares
-them with simple baselines, compares personal models across players, and tests
-K-Means, GMM and PCA on the synthetic styles. Results go to
-`reports/baseline/results.md`.
+In the menu, press `O` (or the Rival button) to choose an AI driver to race. The
+AI car is white and records nothing; only the person is recorded. The result
+screen shows who completed more laps. The AI sees exactly the features in the
+recordings, computed by the same `game/sensors.py`.
 
 ## Code
 
@@ -137,7 +126,7 @@ K-Means, GMM and PCA on the synthetic styles. Results go to
 | `tools/check_data.py` | Data checks |
 | `tools/make_synthetic.py`, `tools/driver.py` | Synthetic sessions from scripted drivers |
 | `tools/convert_legacy.py` | Conversion of the older recordings |
-| `experiments/baseline.py` | First models and results |
+| `game/ai.py`, `experiments/train_drivers.py` | AI drivers: training and racing |
 
 Run the tests with `python -m unittest discover -s tests`.
 
