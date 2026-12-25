@@ -62,6 +62,19 @@ first press of the gas or brake.
 The driving keys work with any keyboard layout. Cars turn tightly at low speed
 and wide at high speed, so corners need braking.
 
+## Notebook
+
+[`notebooks/playerclone_pipeline.ipynb`](notebooks/playerclone_pipeline.ipynb)
+runs the whole ML pipeline from start to finish and shows the main results:
+accuracy against baselines, driving-style clusters and tournament laps. It needs
+the synthetic pilot archive (see "Reproduce the synthetic cloning experiment")
+and, for its optional last section, human recordings in `data/sessions/pre_action/`.
+
+```bash
+python -m pip install -r requirements.txt -r requirements-ml.txt -r requirements-notebook.txt
+jupyter execute notebooks/playerclone_pipeline.ipynb   # or open it in Jupyter or VS Code
+```
+
 ## Recording data
 
 - One file is one player on one track: `data/sessions/pre_action/<session_id>.csv`.
