@@ -6,6 +6,7 @@ __pycache__/
 /data/sessions/
 /data/profiles*
 /data/synthetic/
+/data/legacy_converted/
 
 # Local reference image; not used by the game.
 /data/image.png

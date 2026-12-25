@@ -97,9 +97,33 @@ only repeats the last command scores well but cannot drive.
 `data/samples/pre_action_example.csv` is a short example made by a scripted
 driver. It is not human data.
 
+## Older recordings
+
 Recordings made before this version have 17 columns and are in `data/sessions/`.
-They were written after the action, on different car physics. Do not train on
-them together with new recordings.
+They were written after the action, on different car physics. To use them:
+
+```bash
+python -m tools.convert_legacy
+```
+
+This writes `data/legacy_converted/`: each row pairs the car's state with the
+action chosen in it (the next old row), the new columns are recomputed from the
+car's position, and each track gets its own file. The removed `oval_01` track is
+reconstructed from the recordings. Early prototype files, where the car could
+drive off the road, are skipped. The files are labelled `post_action_converted`:
+analyse them on their own and never mix them with `pre_action` recordings.
+
+## First models
+
+```bash
+python -m pip install scikit-learn pandas
+python -m experiments.baseline
+```
+
+Trains Random Forest and MLP models on the converted human recordings, compares
+them with simple baselines, compares personal models across players, and tests
+K-Means, GMM and PCA on the synthetic styles. Results go to
+`reports/baseline/results.md`.
 
 ## Code
 
@@ -111,6 +135,9 @@ them together with new recordings.
 | `game/app.py`, `game/ui.py`, `game/render.py` | Screens and drawing |
 | `game/profiles.py`, `game/data_logger.py` | Player profiles and CSV files |
 | `tools/check_data.py` | Data checks |
+| `tools/make_synthetic.py`, `tools/driver.py` | Synthetic sessions from scripted drivers |
+| `tools/convert_legacy.py` | Conversion of the older recordings |
+| `experiments/baseline.py` | First models and results |
 
 Run the tests with `python -m unittest discover -s tests`.
 
