@@ -88,13 +88,20 @@ def session_profiles(sessions, profiles):
     return per_session
 
 
-def run(output, source="synthetic"):
+def run(output, source="synthetic", history_mode="auto"):
+    """history_mode="never" drops previous commands from every candidate.
+
+    People hold keys, so "repeat the last command" scores high offline; a policy
+    built on it can copy its own last command forever once it drives itself.
+    """
     frame, profiles = load_inputs(source)
     y = frame[ACTIONS].to_numpy(dtype=int)
     labels = (y[:, 0]+1)*3+y[:, 1]+1
     train, val, test = (frame.split.eq(k).to_numpy() for k in ("train","validation","test"))
     state = list(FORMULAS | ROAD_FIELDS)
     metrics = dict(validation={}, test={}, selection="Highest validation joint accuracy; ties prefer no history, then alphabetical model name.")
+    if history_mode != "auto":
+        metrics["history"] = "never: previous commands excluded from every candidate"
     frozen, timings = {}, {}
     with publish_directory(output) as dest:
         for family in ("rf", "mlp"):
@@ -102,7 +109,7 @@ def run(output, source="synthetic"):
                 name = ("personalized_" if personal else "general_")+family
                 candidates = []
                 metrics["validation"][name] = {}
-                for history in (False, True):
+                for history in ((False, True) if history_mode == "auto" else (False,)):
                     fields = [k for k in state if history or k not in PREVIOUS]
                     columns = fields + (["profile_"+k for k in profiles["fields"]] if personal else [])
                     x = frame[columns].to_numpy()
@@ -147,5 +154,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", choices=("real", "synthetic"), default="synthetic")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--history", choices=("auto", "never"), default="auto",
+                        help="auto: validation decides; never: state-only policies")
     args = parser.parse_args()
-    run(args.output or OUTPUTS[args.source], args.source)
+    run(args.output or OUTPUTS[args.source], args.source, args.history)

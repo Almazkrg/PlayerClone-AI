@@ -141,8 +141,7 @@ completed more laps. The AI decides 20 times a second from the same
 `game/sensors.py` observation as the recordings and `ml.tournament`.
 Recordings begin with the first pedal press, so no policy has seen a car waiting
 at the line: the AI holds the pedal until its race starts, and then only the
-policy decides. Policies learned from people are listed first, forests before
-MLPs, since in test drives the MLPs can stop for good after a wall hit.
+policy decides. Policies learned from people are listed first.
 Without the pipeline's output the game simply has no rival button.
 
 ## Train on your own recordings
@@ -157,9 +156,16 @@ python -m ml.preprocessing --input "$raw" --output data/local/phase2_real --sour
 python -m ml.eda --raw "$raw" --processed data/local/phase2_real --output data/local/eda_real --source real --mode pre_action
 python -m ml.features --raw "$raw" --processed data/local/phase2_real --source real --mode pre_action
 python -m ml.clustering --source real
-python -m ml.cloning --source real
+python -m ml.cloning --source real --history never
 python -m ml.tournament --policies data/processed/cloning/real/pre_action --output data/processed/tournament_real
 ```
+
+`--history never` leaves the previous command out of the inputs. People hold
+keys, so "repeat the last command" is right about 90% of the time on human
+recordings, and a policy that leans on it copies its own last command once it
+drives itself: on the first recordings it never steered on the oval. Without
+it, offline accuracy drops (about 80% to 55% joint) but the clone steers like
+the person and its lap times come close to theirs.
 
 The game then also offers these policies as rivals, for example `RF almaz` or
 `RF human data`. With one person, clustering and personalisation have nothing to

@@ -667,9 +667,10 @@ def load_opponents(
     opponents: list[Opponent] = []
     try:
         if real_folder and (real_folder / "metrics.json").exists():
-            # Forests first: in test drives they keep going, while the MLPs can stop for good.
+            # General before personalised, forests before MLPs: in 60 s test drives on the
+            # first human recordings, that is roughly how often they kept going.
             real = read_opponents(real_folder, "real")
-            opponents += sorted(real, key=lambda o: (o.model.endswith("mlp"), o.profile is None))
+            opponents += sorted(real, key=lambda o: (o.profile is not None, o.model.endswith("mlp")))
         if (folder / "metrics.json").exists():
             synthetic = read_opponents(folder)
             best = best_per_track(synthetic, leaderboard) if leaderboard.exists() else None
