@@ -101,3 +101,51 @@ them together with new recordings.
 Run the tests with `python -m unittest discover -s tests`.
 
 The Play font in `game/fonts/` is used under the SIL Open Font License.
+
+## Reproduce the synthetic cloning experiment
+
+Run from the repository root using Python 3.12. Obtain the external `PlayerClone_pre_action_synthetic.zip` from the dataset provider and place it in `~/Downloads/`. The pilot was generated with seed 42 by ScriptedDriver, RaceSession and DataLogger at game commit `e705bae557f2dcf07aa2e168ee9cce4ace650bc4`. Its manifest records per-session SHA-256 checksums. Use the original archive to reproduce the reported split: replaying the included generator assigns fresh UUIDs. Four scripted drivers and two tracks give only eight training sessions. Cluster assignments are sensitive to individual sessions and track geometry. Human imitation has not been validated.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt -r requirements-ml.txt -r requirements-dashboard.txt
+mkdir -p data/local/dataset
+cp -n ~/Downloads/PlayerClone_pre_action_synthetic.zip data/local/
+python -c 'from pathlib import Path; import hashlib,sys; p=Path("data/local/PlayerClone_pre_action_synthetic.zip"); sys.exit(0 if hashlib.sha256(p.read_bytes()).hexdigest()=="e6ebff38e23b412d0f38ef144ba4e57f0c62f54cce2628fe85e89f00a2c65568" else "Unexpected pilot archive checksum")' || exit 1
+unzip -n data/local/PlayerClone_pre_action_synthetic.zip -d data/local/dataset
+raw=data/local/dataset/pilot_pre_action
+python -m ml.preprocessing --input "$raw" --output data/local/phase2 --source synthetic --mode pre_action
+python -m ml.eda --raw "$raw" --processed data/local/phase2 --output data/local/eda --source synthetic --mode pre_action
+python -m ml.features --raw "$raw" --processed data/local/phase2 --source synthetic --mode pre_action
+python -m ml.clustering
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m ml.cloning
+python -m ml.tournament
+python -m streamlit run dashboard.py
+```
+
+Start a desktop ghost duel from a second activated terminal with `python -m game.duel`. Use the arrow keys. To choose an opponent, pass e.g. `--model personalized_rf --profile synthetic_driver_02 --track oval_02`. Each lane ends after one lap or 30 simulated seconds. Escape exits without saving. Completed duel summaries appear under `data/local/duels/`. The original recording game still starts with `python -m game.main`.
+
+```mermaid
+flowchart TD
+    A[Synthetic pre-action sessions] --> B[Fixed train / validation / test session splits]
+    B --> C[Causal state and joint action labels]
+    B --> D[Session behaviour features]
+    D --> E[Train scaling, clustering, PCA and profiles]
+    C --> F[Train general and personalized RF and MLP]
+    E -->|Other training sessions supply each training profile| F
+    F --> G[Validation joint accuracy selects action-history variant and policy]
+    G --> H[Frozen test predictions and baselines]
+    G --> I[20 Hz policy / 60 Hz RaceSession]
+    I --> J[Headless tournaments and desktop ghost duels]
+    H --> K[Streamlit analytics]
+    J --> K
+```
+
+Each classifier predicts one of nine steering/throttle combinations. Random forests use 32 trees, depth 12 and minimum leaf size 3. MLPs use one 32-unit layer and at most 80 iterations. Both use seed 42 and a train-only StandardScaler. Each family and personalization setting competes with and without previous commands. Highest validation joint accuracy wins, with ties resolved by preferring no history, then alphabetical model name. All four frozen configurations receive the same held-out evaluation.
+
+Personalized training excludes the current session when averaging the player's behaviour. Players with no other training session use the other training sessions' mean. Validation, testing and gameplay use saved full-training profiles, with a population fallback for unknown IDs. Action-distribution similarity is one minus total variation distance over the nine action pairs. It measures frequency agreement independently of timing. Confusion matrices use actual rows, predicted columns and the order −1, 0, +1. Latency measures median single-row pipeline prediction over 100 test rows and is machine dependent.
+
+The ignored `data/processed/cloning/synthetic/pre_action/` directory contains models and evaluation JSON. The adjacent latency JSON is timed separately. The tournament compares all four models on both tracks, running each personalized model with all four profiles, and publishes `data/processed/tournament/leaderboard.csv`. Racing uses the same causal extractor and physics as recording. Offline test accuracy and closed-loop lap completion measure different outcomes.
+
+Run tests with `SDL_VIDEODRIVER=dummy MPLBACKEND=Agg python -m pytest -q` (install pytest if needed). Run the pipeline twice with identical inputs to verify deterministic publications. Outputs are local; model files should be loaded only from a trusted run.
