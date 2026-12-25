@@ -141,6 +141,28 @@ completed more laps. The AI decides 20 times a second from the same
 `game/sensors.py` observation as the recordings and `ml.tournament`.
 Without the pipeline's output the game simply has no rival button.
 
+## Train on your own recordings
+
+The same pipeline runs on the people's `pre_action` recordings with `--source real`.
+Its outputs go next to the synthetic ones and do not replace them:
+
+```bash
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLBACKEND=Agg
+raw=data/sessions/pre_action
+python -m ml.preprocessing --input "$raw" --output data/local/phase2_real --source real --mode pre_action
+python -m ml.eda --raw "$raw" --processed data/local/phase2_real --output data/local/eda_real --source real --mode pre_action
+python -m ml.features --raw "$raw" --processed data/local/phase2_real --source real --mode pre_action
+python -m ml.clustering --source real
+python -m ml.cloning --source real
+python -m ml.tournament --policies data/processed/cloning/real/pre_action --output data/processed/tournament_real
+```
+
+The game then also offers these policies as rivals, for example `RF almaz` or
+`RF human data`. With one person, clustering and personalisation have nothing to
+compare: they need several people. Each stage refuses to overwrite a different
+earlier result, so move the old output folder away before rerunning on new
+recordings.
+
 ## Code
 
 | File | Purpose |

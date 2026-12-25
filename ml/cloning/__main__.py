@@ -1,4 +1,4 @@
-"""Fit synthetic pre-action policies, select by validation, then score frozen test predictions."""
+"""Fit pre-action policies for one source, select by validation, then score frozen test predictions."""
 import argparse
 import json
 from pathlib import Path
@@ -13,7 +13,7 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from ml.cloning.policy import ROOT, decode
+from ml.cloning.policy import REAL_ROOT, ROOT, decode
 from ml.clustering.profiles import build_profiles, lookup
 from ml.features.cloning import FORMULAS, ROAD_FIELDS
 from ml.storage import publish_directory, write_json
@@ -21,6 +21,16 @@ from ml.storage import publish_directory, write_json
 FEATURES = Path("data/processed/features/synthetic/pre_action")
 CLUSTERS = Path("data/processed/clustering/synthetic/pre_action")
 SPLITS = Path("data/local/phase2/splits.json")
+OUTPUTS = {"synthetic": ROOT, "real": REAL_ROOT}
+
+
+def inputs_for(source):
+    """Feature, clustering and split locations; the synthetic ones are the originals."""
+    if source == "synthetic":
+        return FEATURES, CLUSTERS, SPLITS
+    return (Path(f"data/processed/features/{source}/pre_action"),
+            Path(f"data/processed/clustering/{source}/pre_action"),
+            Path(f"data/local/phase2_{source}/splits.json"))
 ACTIONS = ["steering", "throttle"]
 PREVIOUS = {"previous_steering", "previous_throttle", "has_previous_action"}
 
@@ -38,21 +48,22 @@ def scores(y, pred):
     return result
 
 
-def load_inputs():
-    frame = pd.read_csv(FEATURES/"cloning_features.csv")
-    sessions = pd.read_csv(FEATURES/"behaviour_features.csv")
-    manifest = json.loads(SPLITS.read_text())
+def load_inputs(source="synthetic"):
+    features, clusters, splits = inputs_for(source)
+    frame = pd.read_csv(features/"cloning_features.csv")
+    sessions = pd.read_csv(features/"behaviour_features.csv")
+    manifest = json.loads(splits.read_text())
     for table in (frame, sessions):
-        if (set(table.source) != {"synthetic"} or set(table.session_id) != set(manifest["sessions"])
+        if (set(table.source) != {source} or set(table.session_id) != set(manifest["sessions"])
                 or not table.session_id.map(manifest["sessions"]).eq(table.split).all()):
             raise ValueError("Phase 2 split or source mismatch")
-    if (manifest["source"] != "synthetic" or manifest["telemetry_format"] != "pre_action"
+    if (manifest["source"] != source or manifest["telemetry_format"] != "pre_action"
             or sessions.session_id.duplicated().any() or set(frame.telemetry_format) != {"pre_action"}
             or not frame.observation_line.eq(frame.target_line).all()
             or not frame.player_id.eq(frame.session_id.map(sessions.set_index("session_id").player_id)).all()):
         raise ValueError("Incompatible telemetry or session identity")
-    cluster = joblib.load(CLUSTERS/"models.joblib")
-    profiles = json.loads((CLUSTERS/"profiles.json").read_text())
+    cluster = joblib.load(clusters/"models.joblib")
+    profiles = json.loads((clusters/"profiles.json").read_text())
     if profiles != build_profiles(cluster, sessions.sort_values("session_id").reset_index(drop=True)):
         raise ValueError("Stored profiles disagree with training sessions")
     per_session = session_profiles(sessions, profiles)
@@ -77,8 +88,8 @@ def session_profiles(sessions, profiles):
     return per_session
 
 
-def run(output):
-    frame, profiles = load_inputs()
+def run(output, source="synthetic"):
+    frame, profiles = load_inputs(source)
     y = frame[ACTIONS].to_numpy(dtype=int)
     labels = (y[:, 0]+1)*3+y[:, 1]+1
     train, val, test = (frame.split.eq(k).to_numpy() for k in ("train","validation","test"))
@@ -134,5 +145,7 @@ def run(output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT)
-    run(parser.parse_args().output)
+    parser.add_argument("--source", choices=("real", "synthetic"), default="synthetic")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    run(args.output or OUTPUTS[args.source], args.source)

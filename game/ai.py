@@ -12,6 +12,7 @@ from game.sensors import observe
 from game.session import SAMPLE_INTERVAL, STEPS_PER_SAMPLE, Controls, RaceSession
 
 POLICY_DIR = Path("data/processed/cloning/synthetic/pre_action")
+REAL_POLICY_DIR = Path("data/processed/cloning/real/pre_action")
 LEADERBOARD = Path("data/processed/tournament/leaderboard.csv")
 
 
@@ -32,20 +33,26 @@ class NoRecording:
 
 @dataclass
 class Opponent:
-    """One frozen policy, personalised with one player's profile or general."""
+    """One frozen policy, personalised with one player's profile or general.
+
+    ``source`` is the data it learned from: "synthetic" drivers or "real" people.
+    """
 
     model: str
     profile: str | None
     bundle: dict | None = field(default=None, repr=False)
     # Set only for "Best AI": the fastest policy on each track in the tournament.
     per_track: dict[str, "Opponent"] | None = None
+    source: str = "synthetic"
 
     @property
     def label(self) -> str:
         if self.per_track is not None:
             return "Best AI"
         name = self.model.replace("personalized_", "").replace("general_", "").upper()
-        return f"{name} {self.profile}" if self.profile else f"{name} general"
+        if self.profile:
+            return f"{name} {self.profile}"
+        return f"{name} human data" if self.source == "real" else f"{name} general"
 
 
 class AIDriver:
@@ -73,7 +80,7 @@ class AIDriver:
         return self._held
 
 
-def load_opponents(folder: Path = POLICY_DIR) -> list[Opponent]:
+def load_opponents(folder: Path = POLICY_DIR, source: str = "synthetic") -> list[Opponent]:
     """Every policy the pipeline selected; personalised ones once per known player."""
     import joblib
 
@@ -82,7 +89,7 @@ def load_opponents(folder: Path = POLICY_DIR) -> list[Opponent]:
     for name in sorted(metrics["validation"]):
         bundle = joblib.load(folder / f"{name}.joblib")
         profiles = sorted(bundle["profiles"]["players"]) if bundle["personalized"] else [None]
-        opponents.extend(Opponent(name, profile, bundle) for profile in profiles)
+        opponents.extend(Opponent(name, profile, bundle, source=source) for profile in profiles)
     return opponents
 
 
@@ -90,7 +97,7 @@ def best_per_track(opponents: list[Opponent], leaderboard: Path = LEADERBOARD) -
     """The fastest policy on each track that completed its lap in ``ml.tournament``."""
     import csv
 
-    known = {(o.model, o.profile or "general"): o for o in opponents}
+    known = {(o.model, o.profile or "general"): o for o in opponents if o.source == "synthetic"}
     best: dict[str, tuple[float, Opponent]] = {}
     with leaderboard.open(encoding="utf-8", newline="") as file:
         for row in csv.DictReader(file):

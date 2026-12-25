@@ -216,7 +216,7 @@ class HumanVsAITests(AppTests):
         self.policies = policies
         self.app = App(
             self.folder / "csv", ProfileStore(self.folder / "p2.json"),
-            model_dir=policies, leaderboard=self.folder / "none.csv",
+            model_dir=policies, leaderboard=self.folder / "none.csv", real_model_dir=None,
         )
 
     def test_race_against_an_ai_driver(self) -> None:
@@ -245,7 +245,10 @@ class HumanVsAITests(AppTests):
             "personalized_rf,tester,kart_01,1,True,9.5\n"
             "personalized_rf,tester,oval_02,0,False,30.0\n"
         )
-        app = App(self.folder / "csv", self.app.profiles, model_dir=self.policies, leaderboard=board)
+        app = App(
+            self.folder / "csv", self.app.profiles,
+            model_dir=self.policies, leaderboard=board, real_model_dir=None,
+        )
         app.player = app.profiles.add("Almaz")
         self.assertEqual([o.label for o in app.opponents], ["Best AI", "RF tester"])
         app.opponent_index = 0
@@ -256,6 +259,13 @@ class HumanVsAITests(AppTests):
         app.track_index = 1  # oval_02: no policy finished, so there is no rival.
         app.start_race()
         self.assertIsNone(app.view.rival)
+
+    def test_policies_learned_from_people_come_before_synthetic_ones(self) -> None:
+        app = App(
+            self.folder / "csv", self.app.profiles,
+            model_dir=self.policies, leaderboard=self.folder / "none.csv", real_model_dir=self.policies,
+        )
+        self.assertEqual([o.source for o in app.opponents], ["real", "synthetic"])
 
     def test_no_rival_by_default(self) -> None:
         self.app.player = self.app.profiles.add("Almaz")

@@ -7,7 +7,7 @@ import time
 import pygame
 
 from game import ui
-from game.ai import LEADERBOARD, POLICY_DIR, AIDriver, NoRecording, Opponent, best_per_track
+from game.ai import LEADERBOARD, POLICY_DIR, REAL_POLICY_DIR, AIDriver, NoRecording, Opponent, best_per_track
 from game.ai import load_opponents as read_opponents
 from game.data_logger import DataLogger
 from game.profiles import MAX_NAME_LENGTH, Player, ProfileStore, Recorded, recorded_totals
@@ -657,20 +657,25 @@ class ResultView(View):
         self.draw_buttons(surface)
 
 
-def load_opponents(folder: Path, leaderboard: Path = LEADERBOARD) -> list[Opponent]:
-    """The ML pipeline's policies, "Best AI" first when the tournament has run.
+def load_opponents(
+    folder: Path, leaderboard: Path = LEADERBOARD, real_folder: Path | None = REAL_POLICY_DIR
+) -> list[Opponent]:
+    """The ML pipeline's policies: "Best AI", then those learned from people, then synthetic.
 
     Without them, or without the ML packages, there are no rivals.
     """
-    if not (folder / "metrics.json").exists():
-        return []
+    opponents: list[Opponent] = []
     try:
-        opponents = read_opponents(folder)
-        best = best_per_track(opponents, leaderboard) if leaderboard.exists() else None
+        if real_folder and (real_folder / "metrics.json").exists():
+            opponents += read_opponents(real_folder, "real")
+        if (folder / "metrics.json").exists():
+            synthetic = read_opponents(folder)
+            best = best_per_track(synthetic, leaderboard) if leaderboard.exists() else None
+            opponents = ([best] if best else []) + opponents + synthetic
     except Exception as error:  # Missing ML packages, or policies from another version.
         print(f"No AI rivals: {error}")
         return []
-    return [best, *opponents] if best else opponents
+    return opponents
 
 
 def format_minutes(seconds: float) -> str:
@@ -685,9 +690,10 @@ class App:
         player: Player | None = None,
         model_dir: Path = POLICY_DIR,
         leaderboard: Path = LEADERBOARD,
+        real_model_dir: Path | None = REAL_POLICY_DIR,
     ) -> None:
         self.data_dir = data_dir
-        self.opponents = load_opponents(model_dir, leaderboard)
+        self.opponents = load_opponents(model_dir, leaderboard, real_model_dir)
         self.opponent_index = -1
         self.profiles = profiles
         self.player = player

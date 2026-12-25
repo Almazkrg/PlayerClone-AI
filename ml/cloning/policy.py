@@ -9,6 +9,7 @@ from ml.clustering.profiles import lookup
 from ml.features.cloning import CausalExtractor
 
 ROOT = Path("data/processed/cloning/synthetic/pre_action")
+REAL_ROOT = Path("data/processed/cloning/real/pre_action")
 
 
 def decode(labels):

@@ -13,15 +13,15 @@ from ml.tournament.race import Lane
 OUTPUT = Path("data/processed/tournament")
 
 
-def run(seconds, output):
+def run(seconds, output, policies=ROOT):
     if seconds < 1:
         raise ValueError("Expected a positive timeout")
     rows = []
-    configs = json.loads((ROOT/"metrics.json").read_text())["validation"]
+    configs = json.loads((policies/"metrics.json").read_text())["validation"]
     for name in sorted(configs):
-        profiles = Policy.load(name).bundle["profiles"]
+        profiles = Policy.load(name, directory=policies).bundle["profiles"]
         for player in (sorted(profiles["players"]) if name.startswith("personalized") else [None]):
-            policy = Policy.load(name, player)
+            policy = Policy.load(name, player, policies)
             for track in TRACKS:
                 lane = Lane(track)
                 for _ in range(round(seconds/SAMPLE_INTERVAL)):
@@ -40,5 +40,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--policies", type=Path, default=ROOT)
     args = parser.parse_args()
-    print(run(args.seconds, args.output).to_string(index=False))
+    print(run(args.seconds, args.output, args.policies).to_string(index=False))

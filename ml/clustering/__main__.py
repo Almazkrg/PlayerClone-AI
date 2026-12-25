@@ -1,4 +1,4 @@
-"""Produce Phase 5–8 artifacts from the synthetic pre-action session table."""
+"""Produce Phase 5–8 artifacts from the pre-action session table of one source."""
 import argparse
 from itertools import combinations
 import json
@@ -15,6 +15,9 @@ from ml.clustering.profiles import build_profiles
 from ml.features.behaviour import META
 from ml.storage import publish_directory, write_json
 
+SPLITS = {"synthetic": Path("data/local/phase2/splits.json"),
+          "real": Path("data/local/phase2_real/splits.json")}
+
 
 def distance_summary(x, train):
     groups = {"within_player": [], "between_player": [], "same_track": [], "different_track": [],
@@ -30,25 +33,25 @@ def distance_summary(x, train):
     return {k: dict(pairs=len(v), mean=float(np.mean(v)) if v else None) for k, v in groups.items()}
 
 
-def plot_coordinates(table, directory):
+def plot_coordinates(table, directory, source="synthetic"):
     fig = Figure(figsize=(10, 8), layout="constrained")
     for ax, key in zip(fig.subplots(2, 2).flat, ("player_id", "track_id", "kmeans", "gmm")):
         for label, part in table.groupby(key):
             ax.scatter(part.PC1, part.get("PC2", np.zeros(len(part))), label=str(label), alpha=.75)
         ax.set(xlabel="PC1", ylabel="PC2" if "PC2" in table else "Rank-one projection", title=key)
         ax.legend(fontsize=8)
-    fig.suptitle("Synthetic sessions · all splits projected on training axes")
+    fig.suptitle(f"{source.capitalize()} sessions · all splits projected on training axes")
     fig.savefig(directory / "pca.png", dpi=140)
 
 
-def run(features, splits, output, seed=42):
+def run(features, splits, output, seed=42, source="synthetic"):
     frame = pd.read_csv(features).sort_values("session_id").reset_index(drop=True)
     manifest = json.loads(Path(splits).read_text())
-    if (manifest["source"] != "synthetic" or manifest["telemetry_format"] != "pre_action"
-            or set(frame.source) != {"synthetic"} or frame[META].isna().any().any()
+    if (manifest["source"] != source or manifest["telemetry_format"] != "pre_action"
+            or set(frame.source) != {source} or frame[META].isna().any().any()
             or frame.session_id.duplicated().any() or set(frame.split) != {"train", "validation", "test"}
             or dict(zip(frame.session_id, frame.split)) != manifest["sessions"]):
-        raise ValueError("Expected one synthetic pre-action row per assigned Phase 2 session")
+        raise ValueError(f"Expected one {source} pre-action row per assigned Phase 2 session")
     model, metrics = fit(frame, seed)
     profiles = build_profiles(model, frame)
     table = frame[META].join(predict(model, frame))
@@ -79,8 +82,8 @@ def run(features, splits, output, seed=42):
         pd.DataFrame(centers).to_csv(directory / "centroids.csv", index=False)
         pd.DataFrame(model["pca"].components_.T, index=model["fields"],
                      columns=table.filter(regex="^PC").columns).to_csv(directory / "pca_loadings.csv", index_label="feature")
-        plot_coordinates(table, directory)
-        summary = ["# Synthetic player profiles", "",
+        plot_coordinates(table, directory, source)
+        summary = [f"# {source.capitalize()} player profiles", "",
                    f"{len(train)} training sessions. Selected K-Means k={metrics['selected_k']} and "
                    f"diagonal GMM components={metrics['selected_components']}.", metrics["selection_rule"], "",
                    "Largest centroid deviations from the training mean", "", *descriptions, "",
@@ -92,15 +95,20 @@ def run(features, splits, output, seed=42):
             summary.append(f"- {name} minimum ARI {min(values) if values else 'undefined'}")
         summary += ["", "Few sessions per driver and track limit stability. Low refit ARI indicates unstable assignments. "
                     "Track geometry can dominate driver similarity. Null metrics indicate insufficient distinct groups or pairs. "
-                    "These scripted runs support no conclusions about human driving."]
+                    + ("These scripted runs support no conclusions about human driving." if source == "synthetic"
+                       else "Profiles describe only the people recorded here.")]
         (directory / "report.md").write_text("\n".join(summary) + "\n")
     return metrics
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--features", type=Path, default=Path("data/processed/features/synthetic/pre_action/behaviour_features.csv"))
-    parser.add_argument("--splits", type=Path, default=Path("data/local/phase2/splits.json"))
-    parser.add_argument("--output", type=Path, default=Path("data/processed/clustering/synthetic/pre_action"))
+    parser.add_argument("--source", choices=("real", "synthetic"), default="synthetic")
+    parser.add_argument("--features", type=Path)
+    parser.add_argument("--splits", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--seed", type=int, default=42)
-    run(**vars(parser.parse_args()))
+    args = parser.parse_args()
+    run(args.features or Path(f"data/processed/features/{args.source}/pre_action/behaviour_features.csv"),
+        args.splits or SPLITS[args.source],
+        args.output or Path(f"data/processed/clustering/{args.source}/pre_action"), args.seed, args.source)
