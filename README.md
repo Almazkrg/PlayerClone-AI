@@ -139,6 +139,10 @@ each track races the policy with the fastest lap in `ml.tournament`'s leaderboar
 records nothing; only the person is recorded. The result screen shows who
 completed more laps. The AI decides 20 times a second from the same
 `game/sensors.py` observation as the recordings and `ml.tournament`.
+Recordings begin with the first pedal press, so no policy has seen a car waiting
+at the line: the AI holds the pedal until its race starts, and then only the
+policy decides. Policies learned from people are listed first, forests before
+MLPs, since in test drives the MLPs can stop for good after a wall hit.
 Without the pipeline's output the game simply has no rival button.
 
 ## Train on your own recordings

@@ -76,7 +76,12 @@ class AIDriver:
             previous_throttle=self._held.throttle,
         )
         self._sample_speed = car.speed
-        self._held = self.policy.act(state)
+        controls = self.policy.act(state)
+        if not session.started and controls.throttle != 1:
+            # Recordings begin with the first pedal press, so no policy has seen a car
+            # waiting at the line. The race starts on the pedal, as it does for people.
+            controls = Controls(controls.steering, 1)
+        self._held = controls
         return self._held
 
 

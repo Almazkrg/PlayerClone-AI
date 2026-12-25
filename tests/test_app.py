@@ -267,6 +267,24 @@ class HumanVsAITests(AppTests):
         )
         self.assertEqual([o.source for o in app.opponents], ["real", "synthetic"])
 
+    def test_the_ai_presses_the_pedal_to_start(self) -> None:
+        import joblib
+        from sklearn.dummy import DummyClassifier
+
+        from game.ai import AIDriver, NoRecording, Opponent
+        from game.session import RaceSession
+        from game.track import TRACKS
+
+        # Label 4 is steering 0, throttle 0: a policy that never chooses to start.
+        bundle = joblib.load(self.policies / "personalized_rf.joblib")
+        bundle["pipeline"] = DummyClassifier(strategy="constant", constant=4).fit([[0.0]] * 2, [4, 5])
+        session = RaceSession(TRACKS[0], NoRecording())
+        driver = AIDriver(Opponent("personalized_rf", "tester", bundle))
+        for _ in range(30):
+            session.advance(driver.controls(session))
+        self.assertTrue(session.started)
+        self.assertEqual(driver.controls(session).throttle, 0)  # After the start, the policy decides.
+
     def test_no_rival_by_default(self) -> None:
         self.app.player = self.app.profiles.add("Almaz")
         self.app.start_race()
