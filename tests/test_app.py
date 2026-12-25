@@ -191,5 +191,132 @@ class AppTests(unittest.TestCase):
         self.assertLess(view.buttons[12].rect.bottom, 660)
 
 
+class HumanVsAITests(AppTests):
+    def setUp(self) -> None:
+        try:
+            import joblib
+            from sklearn.dummy import DummyClassifier
+        except ImportError:
+            self.skipTest("the ML packages are not installed")
+        import json
+
+        super().setUp()
+        policies = self.folder / "policies"
+        policies.mkdir()
+        # The pipeline's bundle format: label 5 is steering 0, throttle +1.
+        pipeline = DummyClassifier(strategy="constant", constant=5).fit([[0.0, 0.0]] * 2, [5, 4])
+        bundle = {
+            "personalized": True,
+            "state_fields": ["speed"],
+            "profiles": {"fields": ["calm"], "unknown": [0.0], "players": {"tester": [1.0]}},
+            "pipeline": pipeline,
+        }
+        joblib.dump(bundle, policies / "personalized_rf.joblib")
+        (policies / "metrics.json").write_text(json.dumps({"validation": {"personalized_rf": 1.0}}))
+        self.policies = policies
+        self.app = App(
+            self.folder / "csv", ProfileStore(self.folder / "p2.json"),
+            model_dir=policies, leaderboard=self.folder / "none.csv", real_model_dir=None,
+        )
+
+    def test_race_against_an_ai_driver(self) -> None:
+        self.app.player = self.app.profiles.add("Almaz")
+        self.app.show_menu()
+        self.press(pygame.KSCAN_O)
+        self.assertEqual(self.app.opponent.label, "RF tester")
+        self.press(pygame.KSCAN_RETURN)
+        view = self.app.view
+        self.assertIsNotNone(view.rival)
+        self.app.frame(1 / 60)
+        self.assertFalse(view.rival.started)  # The rival waits for the player.
+        self.press(pygame.KSCAN_W, hold=True)
+        for _ in range(120):
+            self.app.frame(1 / 60)
+        self.assertTrue(view.rival.started)
+        self.assertGreater(view.rival.car.speed, 0.0)
+        view.finish()
+        self.assertIsInstance(self.app.view, ResultView)
+        self.assertEqual(len(self.csv_files()), 1)  # Only the person is recorded.
+
+    def test_best_ai_takes_the_fastest_policy_on_each_track(self) -> None:
+        board = self.folder / "leaderboard.csv"
+        board.write_text(
+            "model,profile,track,laps,completed,seconds\n"
+            "personalized_rf,tester,kart_01,1,True,9.5\n"
+            "personalized_rf,tester,oval_02,0,False,30.0\n"
+        )
+        app = App(
+            self.folder / "csv", self.app.profiles,
+            model_dir=self.policies, leaderboard=board, real_model_dir=None,
+        )
+        app.player = app.profiles.add("Almaz")
+        self.assertEqual([o.label for o in app.opponents], ["Best AI", "RF tester"])
+        app.opponent_index = 0
+        app.track_index = 0  # kart_01: the tester's policy is the fastest.
+        app.start_race()
+        self.assertEqual(app.view.rival_model.label, "RF tester")
+        self.assertIsNotNone(app.view.rival)
+        app.track_index = 1  # oval_02: no policy finished, so there is no rival.
+        app.start_race()
+        self.assertIsNone(app.view.rival)
+
+    def test_policies_learned_from_people_come_before_synthetic_ones(self) -> None:
+        app = App(
+            self.folder / "csv", self.app.profiles,
+            model_dir=self.policies, leaderboard=self.folder / "none.csv", real_model_dir=self.policies,
+        )
+        self.assertEqual([o.source for o in app.opponents], ["real", "synthetic"])
+
+    def test_the_ai_presses_the_pedal_to_start(self) -> None:
+        import joblib
+        from sklearn.dummy import DummyClassifier
+
+        from game.ai import AIDriver, NoRecording, Opponent
+        from game.session import RaceSession
+        from game.track import TRACKS
+
+        # Label 4 is steering 0, throttle 0: a policy that never chooses to start.
+        bundle = joblib.load(self.policies / "personalized_rf.joblib")
+        bundle["pipeline"] = DummyClassifier(strategy="constant", constant=4).fit([[0.0]] * 2, [4, 5])
+        session = RaceSession(TRACKS[0], NoRecording())
+        driver = AIDriver(Opponent("personalized_rf", "tester", bundle))
+        from game.session import STEPS_PER_SAMPLE
+
+        for _ in range(STEPS_PER_SAMPLE):
+            session.advance(driver.controls(session))
+        self.assertTrue(session.started)
+        self.assertGreater(session.car.speed, 0.0)
+        self.assertEqual(driver.controls(session).throttle, 0)  # A moving car: the policy decides.
+
+    def test_an_ai_that_makes_no_headway_is_put_back_on_the_road(self) -> None:
+        import joblib
+        from sklearn.dummy import DummyClassifier
+
+        from game.ai import STUCK_SECONDS, AIDriver, NoRecording, Opponent
+        from game.session import STEP, RaceSession
+        from game.track import TRACKS
+
+        # Label 3 is full left, no pedal: after the start it circles to a stop.
+        bundle = joblib.load(self.policies / "personalized_rf.joblib")
+        bundle["pipeline"] = DummyClassifier(strategy="constant", constant=3).fit([[0.0]] * 2, [3, 5])
+        track = TRACKS[0]
+        session = RaceSession(track, NoRecording())
+        driver = AIDriver(Opponent("personalized_rf", "tester", bundle))
+        for _ in range(round(STUCK_SECONDS / STEP) + 1):
+            session.advance(driver.controls(session))
+        self.assertEqual(driver.respawns, 1)
+        car = session.car
+        place = track.locate(car.x, car.y)
+        self.assertAlmostEqual(place.offset, 0.0, places=3)
+        from game.track import wrap_angle
+
+        self.assertAlmostEqual(wrap_angle(car.heading - place.heading), 0.0, places=3)
+
+    def test_no_rival_by_default(self) -> None:
+        self.app.player = self.app.profiles.add("Almaz")
+        self.app.start_race()
+        self.assertIsNone(self.app.view.rival)
+
+
 if __name__ == "__main__":
     unittest.main()

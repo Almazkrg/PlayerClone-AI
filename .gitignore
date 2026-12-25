@@ -5,6 +5,30 @@ __pycache__/
 # Keep local gameplay telemetry out of the public repository.
 /data/sessions/
 /data/profiles*
+/data/synthetic/
+/data/legacy_converted/
 
 # Local reference image; not used by the game.
 /data/image.png
+/reports/baseline/
+
+# Generated ML datasets
+/data/processed/
+
+# Generated EDA reports
+/reports/eda/
+
+# Local environment and cache
+.env
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Generated feature diagnostics
+/reports/features/
+
+.DS_Store
+/data/local/
+
+/frontend/node_modules/
+/frontend/dist/
+/frontend/*.tsbuildinfo

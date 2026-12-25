@@ -14,6 +14,7 @@ from game.data_logger import TELEMETRY_FIELDS, TELEMETRY_FORMAT
 from game.profiles import player_id_from_name
 from game.session import SAMPLE_INTERVAL
 from game.track import TRACKS
+from tools.convert_legacy import ALL_TRACKS, CONVERTED_FORMAT, MAX_GAP
 
 
 TEXT_FIELDS = {
@@ -61,7 +62,8 @@ def check_file(path: Path) -> Report:
     for name in ("player_id", "session_id", "track_id", "telemetry_format"):
         if len({row[name] for row in rows}) != 1:
             report.errors.append(f"more than one {name}")
-    if rows[0]["telemetry_format"] != TELEMETRY_FORMAT:
+    converted = rows[0]["telemetry_format"] == CONVERTED_FORMAT
+    if rows[0]["telemetry_format"] not in (TELEMETRY_FORMAT, CONVERTED_FORMAT):
         report.errors.append(f"telemetry_format is not {TELEMETRY_FORMAT}")
     if report.player != player_id_from_name(report.player):
         report.warnings.append("player_id is not in its standard spelling")
@@ -80,7 +82,7 @@ def check_file(path: Path) -> Report:
 
     if any(row[name] not in (-1, 0, 1) for row in numbers for name in ("steering", "throttle")):
         report.errors.append("steering or throttle outside -1, 0, 1")
-    _check_timing(report, rows, numbers)
+    _check_timing(report, rows, numbers, MAX_GAP if converted else None)
     _check_geometry(report, numbers)
 
     laps_by_episode: dict[str, int] = {}
@@ -103,19 +105,27 @@ def check_file(path: Path) -> Report:
 
 
 def _check_timing(
-    report: Report, rows: list[dict[str, str]], numbers: list[dict[str, float]]
+    report: Report,
+    rows: list[dict[str, str]],
+    numbers: list[dict[str, float]],
+    max_gap: float | None = None,
 ) -> None:
+    """Recordings have an exact interval; converted old ones only a bounded gap."""
     for index in range(1, len(rows)):
         interval = numbers[index]["timestamp"] - numbers[index - 1]["timestamp"]
         same_episode = rows[index]["episode_id"] == rows[index - 1]["episode_id"]
-        if interval <= 0 or (same_episode and abs(interval - SAMPLE_INTERVAL) > 1e-4):
+        if max_gap is not None:
+            irregular = same_episode and interval > max_gap
+        else:
+            irregular = same_episode and abs(interval - SAMPLE_INTERVAL) > 1e-4
+        if interval <= 0 or irregular:
             report.errors.append(f"irregular time step at row {index + 2}")
             return
 
 
 def _check_geometry(report: Report, numbers: list[dict[str, float]]) -> None:
     """Recompute positions on the track, to catch data from a changed track."""
-    track = next((track for track in TRACKS if track.track_id == report.track), None)
+    track = ALL_TRACKS.get(report.track)
     if track is None:
         report.errors.append(f"unknown track {report.track}")
         return

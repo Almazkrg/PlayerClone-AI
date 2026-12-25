@@ -8,7 +8,7 @@ from game.data_logger import TELEMETRY_FIELDS, DataLogger
 from game.physics import CarPhysics, CarState
 from game.session import SAMPLE_INTERVAL, STEP, Controls, LapTracker, RaceSession
 from game.track import TRACKS
-from tests.scripted_driver import ScriptedDriver
+from tools.driver import ScriptedDriver
 from tools.check_data import check_file
 
 

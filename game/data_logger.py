@@ -1,5 +1,6 @@
 """Session-based CSV telemetry logger."""
 
+from collections.abc import Callable
 import csv
 from pathlib import Path
 import time
@@ -49,10 +50,12 @@ class DataLogger:
         self,
         player_id: str = "player_1",
         output_dir: Path = Path("data/sessions/pre_action"),
+        make_id: Callable[[], str] = lambda: str(uuid.uuid4()),
     ) -> None:
         self.player_id = player_id
-        self.session_id = str(uuid.uuid4())
-        self.episode_id = str(uuid.uuid4())
+        self._make_id = make_id
+        self.session_id = make_id()
+        self.episode_id = make_id()
         self.started_at = time.monotonic()
         self.path = output_dir / f"{self.session_id}.csv"
         self._file: TextIO | None = None
@@ -65,7 +68,7 @@ class DataLogger:
         self._writer.writeheader()
 
     def start_episode(self) -> str:
-        self.episode_id = str(uuid.uuid4())
+        self.episode_id = self._make_id()
         return self.episode_id
 
     def log(self, sample: dict[str, object]) -> None:

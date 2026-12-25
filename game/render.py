@@ -300,9 +300,15 @@ def build_car(color: tuple[int, int, int]) -> pygame.Surface:
 
 
 def draw_car(
-    surface: pygame.Surface, sprite: pygame.Surface, x: float, y: float, heading: float
+    surface: pygame.Surface,
+    sprite: pygame.Surface,
+    x: float,
+    y: float,
+    heading: float,
+    alpha: int = 255,
 ) -> None:
     rotated = pygame.transform.rotozoom(sprite, -math.degrees(heading), 0.5)
+    rotated.set_alpha(alpha)
     shadow = pygame.mask.from_surface(rotated, 90).to_surface(
         setcolor=(20, 24, 30, 80), unsetcolor=(0, 0, 0, 0)
     )
