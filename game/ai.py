@@ -6,11 +6,14 @@ frozen policies are then offered as rivals in the menu.
 
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 
 from game.sensors import observe
-from game.session import SAMPLE_INTERVAL, STEPS_PER_SAMPLE, Controls, RaceSession
+from game.session import SAMPLE_INTERVAL, STEP, STEPS_PER_SAMPLE, Controls, RaceSession
 
+STUCK_SECONDS = 3.0
+STUCK_PROGRESS = 0.02  # Share of a lap the AI must cover in STUCK_SECONDS.
 POLICY_DIR = Path("data/processed/cloning/synthetic/pre_action")
 REAL_POLICY_DIR = Path("data/processed/cloning/real/pre_action")
 LEADERBOARD = Path("data/processed/tournament/leaderboard.csv")
@@ -64,11 +67,22 @@ class AIDriver:
         self.policy = Policy(opponent.bundle, opponent.profile)
         self._held = Controls()
         self._sample_speed = 0.0
+        self._window_steps = 0
+        self._window_progress = 0.0
+        self.respawns = 0
 
     def controls(self, session: RaceSession) -> Controls:
+        car = session.car
+        if session.started:
+            self._window_steps += 1
+            if self._window_steps >= STUCK_SECONDS / STEP:
+                progress = len(session.lap_times) + session.laps.travelled
+                if progress - self._window_progress < STUCK_PROGRESS:
+                    self._respawn(session)
+                self._window_steps = 0
+                self._window_progress = progress
         if session.started and session._attempt_steps % STEPS_PER_SAMPLE:
             return self._held
-        car = session.car
         state = observe(session.track, car)
         state.update(
             acceleration=round((car.speed - self._sample_speed) / SAMPLE_INTERVAL, 3),
@@ -77,12 +91,26 @@ class AIDriver:
         )
         self._sample_speed = car.speed
         controls = self.policy.act(state)
-        if not session.started and controls.throttle != 1:
-            # Recordings begin with the first pedal press, so no policy has seen a car
-            # waiting at the line. The race starts on the pedal, as it does for people.
+        if car.speed == 0.0 and controls.throttle != 1:
+            # Recordings begin with the first pedal press and no policy has seen a car
+            # standing still, at the line or after a respawn. A stopped AI sets off.
             controls = Controls(controls.steering, 1)
         self._held = controls
         return self._held
+
+    def _respawn(self, session: RaceSession) -> None:
+        """Put a car that made no headway for STUCK_SECONDS back on the center line.
+
+        Policies never learned to back away from a wall, so without this a race
+        could end with the AI parked against one. Its lap progress is kept.
+        """
+        car = session.car
+        place = session.track.locate(car.x, car.y)
+        car.x += place.offset * math.sin(place.heading)
+        car.y -= place.offset * math.cos(place.heading)
+        car.heading = place.heading
+        car.speed = 0.0
+        self.respawns += 1
 
 
 def load_opponents(folder: Path = POLICY_DIR, source: str = "synthetic") -> list[Opponent]:

@@ -141,7 +141,10 @@ completed more laps. The AI decides 20 times a second from the same
 `game/sensors.py` observation as the recordings and `ml.tournament`.
 Recordings begin with the first pedal press, so no policy has seen a car waiting
 at the line: the AI holds the pedal until its race starts, and then only the
-policy decides. Policies learned from people are listed first.
+policy decides: a stopped AI car always sets off. Policies never learned to back
+away from a wall, so an AI car that covers less than 2% of a lap in 3 seconds is
+put back on the center line where it stands, facing along the road; the race
+chip counts these respawns. Policies learned from people are listed first.
 Without the pipeline's output the game simply has no rival button.
 
 ## Train on your own recordings

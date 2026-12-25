@@ -555,6 +555,7 @@ class RaceView(View):
         text = (
             f"VS  AI {self.rival_model.label}     LAPS {len(rival.lap_times)}"
             f"     BEST {ui.format_lap(rival.best_lap)}"
+            + (f"     RESPAWNS {self.rival_driver.respawns}" if self.rival_driver.respawns else "")
         )
         rect = pygame.Rect(12, HUD_HEIGHT + 14, ui.font(14, True).size(text)[0] + 28, 30)
         ui.draw_panel(surface, rect, ui.BACKGROUND, ui.WARNING, 225)

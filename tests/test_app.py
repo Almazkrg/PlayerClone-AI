@@ -280,10 +280,37 @@ class HumanVsAITests(AppTests):
         bundle["pipeline"] = DummyClassifier(strategy="constant", constant=4).fit([[0.0]] * 2, [4, 5])
         session = RaceSession(TRACKS[0], NoRecording())
         driver = AIDriver(Opponent("personalized_rf", "tester", bundle))
-        for _ in range(30):
+        from game.session import STEPS_PER_SAMPLE
+
+        for _ in range(STEPS_PER_SAMPLE):
             session.advance(driver.controls(session))
         self.assertTrue(session.started)
-        self.assertEqual(driver.controls(session).throttle, 0)  # After the start, the policy decides.
+        self.assertGreater(session.car.speed, 0.0)
+        self.assertEqual(driver.controls(session).throttle, 0)  # A moving car: the policy decides.
+
+    def test_an_ai_that_makes_no_headway_is_put_back_on_the_road(self) -> None:
+        import joblib
+        from sklearn.dummy import DummyClassifier
+
+        from game.ai import STUCK_SECONDS, AIDriver, NoRecording, Opponent
+        from game.session import STEP, RaceSession
+        from game.track import TRACKS
+
+        # Label 3 is full left, no pedal: after the start it circles to a stop.
+        bundle = joblib.load(self.policies / "personalized_rf.joblib")
+        bundle["pipeline"] = DummyClassifier(strategy="constant", constant=3).fit([[0.0]] * 2, [3, 5])
+        track = TRACKS[0]
+        session = RaceSession(track, NoRecording())
+        driver = AIDriver(Opponent("personalized_rf", "tester", bundle))
+        for _ in range(round(STUCK_SECONDS / STEP) + 1):
+            session.advance(driver.controls(session))
+        self.assertEqual(driver.respawns, 1)
+        car = session.car
+        place = track.locate(car.x, car.y)
+        self.assertAlmostEqual(place.offset, 0.0, places=3)
+        from game.track import wrap_angle
+
+        self.assertAlmostEqual(wrap_angle(car.heading - place.heading), 0.0, places=3)
 
     def test_no_rival_by_default(self) -> None:
         self.app.player = self.app.profiles.add("Almaz")
