@@ -12,6 +12,7 @@ from game.sensors import observe
 from game.session import SAMPLE_INTERVAL, STEPS_PER_SAMPLE, Controls, RaceSession
 
 POLICY_DIR = Path("data/processed/cloning/synthetic/pre_action")
+LEADERBOARD = Path("data/processed/tournament/leaderboard.csv")
 
 
 class NoRecording:
@@ -35,10 +36,14 @@ class Opponent:
 
     model: str
     profile: str | None
-    bundle: dict = field(repr=False)
+    bundle: dict | None = field(default=None, repr=False)
+    # Set only for "Best AI": the fastest policy on each track in the tournament.
+    per_track: dict[str, "Opponent"] | None = None
 
     @property
     def label(self) -> str:
+        if self.per_track is not None:
+            return "Best AI"
         name = self.model.replace("personalized_", "").replace("general_", "").upper()
         return f"{name} {self.profile}" if self.profile else f"{name} general"
 
@@ -79,3 +84,22 @@ def load_opponents(folder: Path = POLICY_DIR) -> list[Opponent]:
         profiles = sorted(bundle["profiles"]["players"]) if bundle["personalized"] else [None]
         opponents.extend(Opponent(name, profile, bundle) for profile in profiles)
     return opponents
+
+
+def best_per_track(opponents: list[Opponent], leaderboard: Path = LEADERBOARD) -> Opponent | None:
+    """The fastest policy on each track that completed its lap in ``ml.tournament``."""
+    import csv
+
+    known = {(o.model, o.profile or "general"): o for o in opponents}
+    best: dict[str, tuple[float, Opponent]] = {}
+    with leaderboard.open(encoding="utf-8", newline="") as file:
+        for row in csv.DictReader(file):
+            opponent = known.get((row["model"], row["profile"]))
+            if row["completed"] != "True" or opponent is None:
+                continue
+            seconds = float(row["seconds"])
+            if row["track"] not in best or seconds < best[row["track"]][0]:
+                best[row["track"]] = seconds, opponent
+    if not best:
+        return None
+    return Opponent("best", None, per_track={track: o for track, (_, o) in best.items()})

@@ -134,7 +134,8 @@ below). Run the pipeline once; the game then finds its policies in
 `data/processed/cloning/synthetic/pre_action/`.
 
 In the menu, press `O` (or the Rival button) to choose a rival: a general
-policy, or a personalised one with a driver's profile. The AI car is white and
+policy, a personalised one with a driver's profile, or `Best AI`, which on
+each track races the policy with the fastest lap in `ml.tournament`'s leaderboard. The AI car is white and
 records nothing; only the person is recorded. The result screen shows who
 completed more laps. The AI decides 20 times a second from the same
 `game/sensors.py` observation as the recordings and `ml.tournament`.

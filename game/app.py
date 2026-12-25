@@ -7,7 +7,8 @@ import time
 import pygame
 
 from game import ui
-from game.ai import POLICY_DIR, AIDriver, NoRecording, Opponent, load_opponents as read_opponents
+from game.ai import LEADERBOARD, POLICY_DIR, AIDriver, NoRecording, Opponent, best_per_track
+from game.ai import load_opponents as read_opponents
 from game.data_logger import DataLogger
 from game.profiles import MAX_NAME_LENGTH, Player, ProfileStore, Recorded, recorded_totals
 from game.render import CAR_COLORS, WORLD_SIZE, build_car, build_world, draw_car
@@ -359,6 +360,9 @@ class RaceView(View):
         self.sprite = app.car_sprite(player)
         self.session = RaceSession(track, DataLogger(player.player_id, app.data_dir))
         self.rival_model = app.opponent
+        if self.rival_model and self.rival_model.per_track is not None:
+            # "Best AI" races with this track's fastest policy.
+            self.rival_model = self.rival_model.per_track.get(track.track_id)
         self._new_rival()
         self.held: set[int] = set()
         self.paused = False
@@ -406,7 +410,7 @@ class RaceView(View):
     def finish(self) -> None:
         self.session.logger.close()
         if self.session.samples:
-            self.app.show_result(self.session, self.rival)
+            self.app.show_result(self.session, self.rival, self.rival_model.label if self.rival_model else "")
         else:
             self.app.show_menu()
 
@@ -593,11 +597,13 @@ class RaceView(View):
 
 
 class ResultView(View):
-    def __init__(self, app: "App", session: RaceSession, rival: RaceSession | None = None) -> None:
+    def __init__(
+        self, app: "App", session: RaceSession, rival: RaceSession | None = None, rival_name: str = ""
+    ) -> None:
         super().__init__(app)
         self.session = session
         self.rival = rival
-        self.rival_name = app.opponent.label if rival and app.opponent else ""
+        self.rival_name = rival_name
         self.buttons = [
             ui.Button(pygame.Rect(230, 520, 260, 58), "Drive again", app.start_race, primary=True),
             ui.Button(pygame.Rect(510, 520, 260, 58), "Menu", app.show_menu),
@@ -651,15 +657,20 @@ class ResultView(View):
         self.draw_buttons(surface)
 
 
-def load_opponents(folder: Path) -> list[Opponent]:
-    """The ML pipeline's policies. Without them, or without its packages, there are no rivals."""
+def load_opponents(folder: Path, leaderboard: Path = LEADERBOARD) -> list[Opponent]:
+    """The ML pipeline's policies, "Best AI" first when the tournament has run.
+
+    Without them, or without the ML packages, there are no rivals.
+    """
     if not (folder / "metrics.json").exists():
         return []
     try:
-        return read_opponents(folder)
+        opponents = read_opponents(folder)
+        best = best_per_track(opponents, leaderboard) if leaderboard.exists() else None
     except Exception as error:  # Missing ML packages, or policies from another version.
         print(f"No AI rivals: {error}")
         return []
+    return [best, *opponents] if best else opponents
 
 
 def format_minutes(seconds: float) -> str:
@@ -673,9 +684,10 @@ class App:
         profiles: ProfileStore,
         player: Player | None = None,
         model_dir: Path = POLICY_DIR,
+        leaderboard: Path = LEADERBOARD,
     ) -> None:
         self.data_dir = data_dir
-        self.opponents = load_opponents(model_dir)
+        self.opponents = load_opponents(model_dir, leaderboard)
         self.opponent_index = -1
         self.profiles = profiles
         self.player = player
@@ -710,8 +722,10 @@ class App:
     def opponent(self) -> Opponent | None:
         return self.opponents[self.opponent_index] if self.opponent_index >= 0 else None
 
-    def show_result(self, session: RaceSession, rival: RaceSession | None = None) -> None:
-        self.view = ResultView(self, session, rival)
+    def show_result(
+        self, session: RaceSession, rival: RaceSession | None = None, rival_name: str = ""
+    ) -> None:
+        self.view = ResultView(self, session, rival, rival_name)
 
     def quit(self) -> None:
         self.running = False

@@ -213,7 +213,11 @@ class HumanVsAITests(AppTests):
         }
         joblib.dump(bundle, policies / "personalized_rf.joblib")
         (policies / "metrics.json").write_text(json.dumps({"validation": {"personalized_rf": 1.0}}))
-        self.app = App(self.folder / "csv", ProfileStore(self.folder / "p2.json"), model_dir=policies)
+        self.policies = policies
+        self.app = App(
+            self.folder / "csv", ProfileStore(self.folder / "p2.json"),
+            model_dir=policies, leaderboard=self.folder / "none.csv",
+        )
 
     def test_race_against_an_ai_driver(self) -> None:
         self.app.player = self.app.profiles.add("Almaz")
@@ -233,6 +237,25 @@ class HumanVsAITests(AppTests):
         view.finish()
         self.assertIsInstance(self.app.view, ResultView)
         self.assertEqual(len(self.csv_files()), 1)  # Only the person is recorded.
+
+    def test_best_ai_takes_the_fastest_policy_on_each_track(self) -> None:
+        board = self.folder / "leaderboard.csv"
+        board.write_text(
+            "model,profile,track,laps,completed,seconds\n"
+            "personalized_rf,tester,kart_01,1,True,9.5\n"
+            "personalized_rf,tester,oval_02,0,False,30.0\n"
+        )
+        app = App(self.folder / "csv", self.app.profiles, model_dir=self.policies, leaderboard=board)
+        app.player = app.profiles.add("Almaz")
+        self.assertEqual([o.label for o in app.opponents], ["Best AI", "RF tester"])
+        app.opponent_index = 0
+        app.track_index = 0  # kart_01: the tester's policy is the fastest.
+        app.start_race()
+        self.assertEqual(app.view.rival_model.label, "RF tester")
+        self.assertIsNotNone(app.view.rival)
+        app.track_index = 1  # oval_02: no policy finished, so there is no rival.
+        app.start_race()
+        self.assertIsNone(app.view.rival)
 
     def test_no_rival_by_default(self) -> None:
         self.app.player = self.app.profiles.add("Almaz")
